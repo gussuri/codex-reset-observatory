@@ -103,6 +103,26 @@ function hasContradictoryCompletedReset(
     (aiSignalType === "irrelevant" || aiSignalType === "official_notice");
 }
 
+function resolveConsensusConfidence(
+  ruleResult: ClassificationResult,
+  aiResult: GeminiClassificationOutput & {
+    signalType: NonNullable<GeminiClassificationOutput["signalType"]>;
+    confidence: number;
+  },
+) {
+  if (
+    ruleResult.signalType === "official_notice" &&
+    ruleResult.confidence >= 0.95 &&
+    aiResult.signalType === "official_notice" &&
+    aiResult.temporalDirection === "future" &&
+    aiResult.confidence >= 0.9
+  ) {
+    return Math.max(aiResult.confidence, ruleResult.confidence);
+  }
+
+  return aiResult.confidence;
+}
+
 export function selectTiboClassification(
   modeValue: string | undefined,
   ruleResult: ClassificationResult,
@@ -134,7 +154,7 @@ export function selectTiboClassification(
 
       return {
         signalType: aiResult.signalType,
-        confidence: aiResult.confidence,
+        confidence: resolveConsensusConfidence(ruleResult, aiResult),
         reason: aiResult.reasonJa.trim(),
         classificationSource: "gemini",
       };
