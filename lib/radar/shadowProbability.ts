@@ -53,7 +53,10 @@ import {
   getEffectiveTeaserStrength,
   getTeaserStrengthSignals,
 } from "./teaserStrength";
-import { expandTiboSignalVariants } from "./tiboSecondarySignal";
+import {
+  doesSecondaryFutureSignalFollowBoundary,
+  expandTiboSignalVariants,
+} from "./tiboSecondarySignal";
 import { getTiboReadSideSignals } from "./tiboLogicalProjection";
 import { getLastRandomRecoveryResetWindow } from "./recoveryBoundary";
 import {
@@ -642,8 +645,10 @@ function getEligibleFormalTeaserSignals(
     canonicalHistoryContext?.readSideProjection,
   )).filter((signal) => {
     const createdAt = getTimestamp(signal.tweet_created_at);
-    const secondaryFollowsThisBoundary = signal.is_secondary_future_signal === true &&
-      getTimestamp(signal.primary_event_at) === cutoff;
+    const secondaryFollowsThisBoundary = doesSecondaryFutureSignalFollowBoundary(
+      signal,
+      cutoff,
+    );
     const temporalRelation = getTemporalExecutionWindowRelation(
       signal.temporal_resolution_status === "resolved"
         ? {

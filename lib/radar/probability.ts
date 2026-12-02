@@ -85,7 +85,10 @@ import {
   isTiboForecastSignalTerminatedAt,
   type OfficialNoticeConsumption,
 } from "./officialNoticePolicy";
-import { expandTiboSignalVariants } from "./tiboSecondarySignal";
+import {
+  doesSecondaryFutureSignalFollowBoundary,
+  expandTiboSignalVariants,
+} from "./tiboSecondarySignal";
 import { getTiboReadSideSignals } from "./tiboLogicalProjection";
 
 export type LocalSignalEvaluation = {
@@ -396,8 +399,10 @@ function getProbabilityComponents(
   const executionWindow: ResetExecutionWindow | null = latestRandomRecoveryWindow;
   const validTeasers = sortedSignals.filter((signal) => {
     const createdTime = new Date(signal.tweet_created_at).getTime();
-    const secondaryFollowsThisBoundary = signal.is_secondary_future_signal === true &&
-      new Date(signal.primary_event_at ?? "").getTime() === executionTime;
+    const secondaryFollowsThisBoundary = doesSecondaryFutureSignalFollowBoundary(
+      signal,
+      executionTime,
+    );
     const temporalRelation = getTemporalExecutionWindowRelation(
       getSignalTemporalWindow(signal),
       executionWindow,
@@ -1245,8 +1250,10 @@ export function getActiveOfficialNotice(
         Number.isFinite(initialWindowEnd) &&
         initialWindowEnd <= now.getTime();
       const latestBoundaryTime = cutoff === Number.NEGATIVE_INFINITY ? null : cutoff;
-      const secondaryFollowsThisBoundary = signal.is_secondary_future_signal === true &&
-        new Date(signal.primary_event_at ?? "").getTime() === cutoff;
+      const secondaryFollowsThisBoundary = doesSecondaryFutureSignalFollowBoundary(
+        signal,
+        cutoff,
+      );
       const temporalResolution = getSignalTemporalWindow(signal);
       const temporalRelation = getTemporalExecutionWindowRelation(
         temporalResolution,
@@ -1256,6 +1263,9 @@ export function getActiveOfficialNotice(
           earlyGraceMs: TIBO_NOTICE_EARLY_CONSUMPTION_GRACE_MS,
         },
       );
+      if (requireExecutionWindowMatch && secondaryFollowsThisBoundary) {
+        return [];
+      }
       if (
         requireExecutionWindowMatch &&
         activeResetExecutionWindow &&
@@ -1303,7 +1313,7 @@ export function getActiveOfficialNotice(
         (!isPersistent && Number.isNaN(expiresTime)) ||
         (!isPersistent && expiresTime <= now.getTime()) ||
         (!isPersistent && !executionWindowMatched && temporalRelation === "after" && !secondaryFollowsThisBoundary) ||
-        (!isPersistent && !executionWindowMatched && observedTime < cutoff && consumedByExecutionWindow) ||
+        (!isPersistent && !executionWindowMatched && !secondaryFollowsThisBoundary && observedTime < cutoff && consumedByExecutionWindow) ||
         (!isPersistent && !executionWindowMatched && observedTime === cutoff && !secondaryFollowsThisBoundary && consumedByExecutionWindow)
       ) {
         return [];

@@ -1,4 +1,7 @@
-import { expandTiboSignalVariants } from "./tiboSecondarySignal";
+import {
+  doesSecondaryFutureSignalFollowBoundary,
+  expandTiboSignalVariants,
+} from "./tiboSecondarySignal";
 import type { TiboSecondarySignal } from "./tiboSecondarySignal";
 import {
   getTemporalExecutionWindowRelation,
@@ -595,9 +598,6 @@ export function getTeaserStrengthSignals(
       getEffectiveTeaserStrength(signal) === "strong" &&
       hasResolvedFutureWindow(signal, now);
     const createdTime = getTimestamp(signal.tweet_created_at);
-    const primaryEventTime = signal.is_secondary_future_signal === true
-      ? getTimestamp(signal.primary_event_at)
-      : null;
     const temporalRelation = getTemporalExecutionWindowRelation(
       signal.temporal_resolution_status === "resolved"
         ? {
@@ -611,7 +611,7 @@ export function getTeaserStrengthSignals(
     const isFutureWindowAfterBoundary = temporalRelation === "before";
     const isSemanticallyAfterBoundary = latestResetTime === null ||
       (createdTime !== null && createdTime > latestResetTime) ||
-      (primaryEventTime !== null && primaryEventTime === latestResetTime) ||
+      doesSecondaryFutureSignalFollowBoundary(signal, latestResetTime) ||
       (createdTime !== null && createdTime <= latestResetTime && isFutureWindowAfterBoundary);
     return Boolean(
       createdTime !== null &&

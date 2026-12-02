@@ -133,6 +133,44 @@ export function getTiboSecondaryVirtualId(tweetId: string) {
   return `${tweetId}#secondary`;
 }
 
+export const TIBO_SECONDARY_PRIMARY_RECOVERY_TOLERANCE_MS = 60 * 60 * 1000;
+
+/**
+ * A secondary future signal embedded in a completion post belongs to the cycle
+ * after the completion post's reset, even when monitor recovery confirms the
+ * primary reset a few minutes after the tweet was published.
+ */
+export function doesSecondaryFutureSignalFollowBoundary(
+  signal: {
+    is_secondary_future_signal?: boolean;
+    primary_event_at?: string | null;
+    expected_start_at?: string | null;
+    temporal_resolution_status?: string | null;
+  },
+  boundaryTimeMs: number | null | undefined,
+): boolean {
+  if (signal.is_secondary_future_signal !== true) return false;
+  if (typeof boundaryTimeMs !== "number" || !Number.isFinite(boundaryTimeMs)) return false;
+
+  const primaryEventTime = Date.parse(signal.primary_event_at ?? "");
+  if (!Number.isFinite(primaryEventTime)) return false;
+  if (primaryEventTime === boundaryTimeMs) return true;
+
+  const deltaMs = boundaryTimeMs - primaryEventTime;
+  if (deltaMs < 0 || deltaMs > TIBO_SECONDARY_PRIMARY_RECOVERY_TOLERANCE_MS) {
+    return false;
+  }
+
+  if (signal.temporal_resolution_status === "resolved" && signal.expected_start_at) {
+    const expectedStartTime = Date.parse(signal.expected_start_at);
+    if (Number.isFinite(expectedStartTime) && boundaryTimeMs >= expectedStartTime) {
+      return false;
+    }
+  }
+
+  return true;
+}
+
 function isProjectableSecondarySignal(
   signal: TiboSecondarySignalParent,
 ): signal is TiboSecondarySignalParent & { secondary_signal: TiboSecondarySignal } {

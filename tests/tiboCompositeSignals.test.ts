@@ -8,6 +8,8 @@ import {
   getLocalResetProbability,
 } from "../lib/radar/probability";
 import { toPublicRadarSnapshot } from "../lib/radar/publicDto";
+import { getLastForcedRecoveryResetAt } from "../lib/radar/recoveryBoundary";
+import { buildResetExecutionEstimate } from "../lib/radar/resetExecution";
 import {
   expandTiboSignalVariants,
   setTiboSecondaryManualOverride,
@@ -279,4 +281,101 @@ test("a secondary signal at the same time as a Tibo-only reset is not consumed b
   const snapshot = toPublicRadarSnapshot(data, "ja", { calculationNow: NOW });
   assert.equal(snapshot.lastRandomResetAt, "2026-08-24T09:00:00.000Z");
   assert.equal(snapshot.resetTeaserStatus, "strong");
+});
+
+test("completed reset plus a secondary EOD official notice stays active when monitor recovery arrives minutes later", () => {
+  const tweetCreatedAt = "2026-12-02T04:44:12.000Z";
+  const evalNow = new Date("2026-12-02T10:00:00.000Z");
+  const parent = completedPost(
+    "2127987172976529572",
+    "Took a while longer to propagate, but all done. Tomorrow, we reset again. Will just say that it will by by EOD and not a specific time to give a little more flexibility.",
+    futureSignal("official_notice", {
+      teaserStrength: "none",
+      confidence: 0.96,
+      evidenceQuote: "Tomorrow, we reset again. Will just say that it will by by EOD",
+      reasonJa: "完了報告とあわせて翌日の終業時（EOD）までの再リセットを公式に予告しています。",
+      expiresAt: "2026-12-03T15:59:59.000Z",
+      temporal: {
+        status: "resolved",
+        version: "tibo-temporal-v10",
+        temporalExpression: "tomorrow by EOD",
+        temporalKind: "relative_day",
+        temporalPrecision: "range",
+        timezone: "PST",
+        confidence: 0.95,
+        expectedStartAt: "2026-12-02T08:00:00.000Z",
+        expectedEndAt: "2026-12-03T07:59:59.000Z",
+        resolutionSource: "deterministic",
+      },
+    }),
+    tweetCreatedAt,
+  );
+  parent.expires_at = "2026-12-03T15:59:59.000Z";
+
+  const recovery = monitorRecoveryObservationsFor([
+    { tweet_id: "2127647342405054646", tweet_created_at: tweetCreatedAt },
+  ]).map((observation) => ({
+    ...observation,
+    previousObservedAt: "2026-12-02T04:45:33.752Z",
+    observedAt: "2026-12-02T04:47:33.613Z",
+  }));
+  const todayEstimate = buildResetExecutionEstimate({
+    resetEventKey: "tibo-reset-2127647342405054646",
+    officialNoticeTweetId: "2127647342405054646",
+    officialNoticeAt: "2026-12-01T15:10:00.000Z",
+    tiboSourceTweetIds: ["2127647342405054646", "2127987172976529572"],
+    usageObservation: recovery[0],
+  });
+
+  const data = getLocalRadarData({
+    calculationNow: evalNow,
+    activeTiboSignals: [parent],
+    recentTiboSignals: [parent],
+    codexRecoveryObservations: recovery,
+    resetExecutionEstimates: todayEstimate ? [todayEstimate] : [],
+  });
+
+  assert.equal(getLastForcedRecoveryResetAt(data, evalNow), "2026-12-02T04:47:33.613Z");
+  const notice = getActiveOfficialNotice(data, null, evalNow);
+  assert.equal(notice?.id, "2127987172976529572#secondary");
+  assert.equal(notice?.expectedAt, "2026-12-02T08:00:00.000Z");
+  assert.equal(notice?.expectedEndAt, "2026-12-03T07:59:59.000Z");
+  assert.equal(getLocalResetProbability(data, "24h", undefined, notice, evalNow), 0.9);
+  assert.equal(getLocalResetProbability(data, "48h", undefined, notice, evalNow), 0.96);
+
+  const snapshot = toPublicRadarSnapshot(data, "ja", { calculationNow: evalNow });
+  assert.equal(snapshot.viewModel.activeWindow.active, true);
+  assert.equal(snapshot.viewModel.activeWindow.kind, "official");
+  assert.equal(snapshot.latestTiboActivity?.classification, "official_notice");
+  assert.equal(snapshot.latestTiboActivity?.expectedStartAt, "2026-12-02T08:00:00.000Z");
+  assert.equal(snapshot.latestTiboActivity?.expectedEndAt, "2026-12-03T07:59:59.000Z");
+
+  // A subsequent recovery inside the tomorrow target window cleanly consumes the secondary notice.
+  const nextDayNow = new Date("2026-12-03T02:05:00.000Z");
+  const tomorrowRecovery = monitorRecoveryObservationsFor([
+    { tweet_id: "2127987172976529572", tweet_created_at: "2026-12-03T02:00:00.000Z" },
+  ]).map((observation) => ({
+    ...observation,
+    id: "test-monitor-tomorrow",
+    matchedTiboTweetId: null,
+    previousObservedAt: "2026-12-03T01:58:00.000Z",
+    observedAt: "2026-12-03T02:00:00.000Z",
+  }));
+  const tomorrowEstimate = buildResetExecutionEstimate({
+    resetEventKey: "usage-reset-test-monitor-tomorrow",
+    usageObservation: tomorrowRecovery[0],
+    isMonitorObserved: true,
+  });
+  const nextDayData = getLocalRadarData({
+    calculationNow: nextDayNow,
+    activeTiboSignals: [parent],
+    recentTiboSignals: [parent],
+    codexRecoveryObservations: [...recovery, ...tomorrowRecovery],
+    resetExecutionEstimates: [todayEstimate, tomorrowEstimate].filter(
+      (estimate): estimate is NonNullable<typeof estimate> => Boolean(estimate),
+    ),
+  });
+
+  assert.equal(getLastForcedRecoveryResetAt(nextDayData, nextDayNow), "2026-12-03T02:00:00.000Z");
+  assert.equal(getActiveOfficialNotice(nextDayData, null, nextDayNow), null);
 });

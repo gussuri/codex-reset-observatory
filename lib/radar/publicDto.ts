@@ -31,7 +31,10 @@ import {
   type TiboNoticeSignal,
 } from "./tiboHistory";
 import { isSupersededBankedNotice } from "./bankedReset";
-import { expandTiboSignalVariants } from "./tiboSecondarySignal";
+import {
+  doesSecondaryFutureSignalFollowBoundary,
+  expandTiboSignalVariants,
+} from "./tiboSecondarySignal";
 import { getTiboReadSideSignals } from "./tiboLogicalProjection";
 import { isTiboForecastSignalTerminatedAt } from "./officialNoticePolicy";
 import {
@@ -184,9 +187,10 @@ function isCurrentOfficialNotice(
   const createdTime = Date.parse(signal.tweet_created_at);
   const expiresTime = Date.parse(signal.expires_at ?? "");
   const latestResetTime = latestResetAt ? Date.parse(latestResetAt) : Number.NaN;
-  const secondaryFollowsLatestReset = signal.is_secondary_future_signal === true &&
-    Number.isFinite(latestResetTime) &&
-    Date.parse(signal.primary_event_at ?? "") === latestResetTime;
+  const secondaryFollowsLatestReset = doesSecondaryFutureSignalFollowBoundary(
+    signal,
+    latestResetTime,
+  );
   const temporalResolution = signal.temporal_resolution_status === "resolved"
     ? {
         status: signal.temporal_resolution_status,
