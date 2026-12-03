@@ -1,7 +1,10 @@
 import type { ActiveTiboSignal, RadarData, WindowEventLike } from "./types";
 import type { TeaserStrength } from "./teaserStrength";
 import type { TiboSecondarySignal } from "./tiboSecondarySignal";
-import { expandTiboSignalVariants } from "./tiboSecondarySignal";
+import {
+  doesSecondaryFutureSignalFollowBoundary,
+  expandTiboSignalVariants,
+} from "./tiboSecondarySignal";
 import type {
   TemporalKind,
   TemporalPrecision,
@@ -149,6 +152,8 @@ export type TiboNoticeSignal = TiboEditIdentityFields & {
   source_context_revision_hashes?: string[] | null;
   source_context_classified_revision_hashes?: string[] | null;
   source_context_generation?: number | null;
+  is_secondary_future_signal?: boolean | null;
+  primary_event_at?: string | null;
 };
 
 export type BankedDistributionCompletionSignal = TiboEditIdentityFields & {
@@ -711,6 +716,7 @@ export function findRelatedTiboNoticeCluster(
     const isOneShot = getOfficialNoticeConsumption(notice.tweet_id) === "one_shot";
     const wasConsumedByPreviousReset = isOneShot && previousResetTime !== null &&
       time !== null && time <= previousResetTime &&
+      !doesSecondaryFutureSignalFollowBoundary(notice, previousResetTime) &&
       isOneShotNoticeConsumedBeforeNextRecovery(
         notice,
         options.previousResetAt,
@@ -1975,6 +1981,12 @@ export function collectOfficialTiboNoticeSignals(
       edit_history_tweet_ids: signal.edit_history_tweet_ids ?? null,
       edit_version: signal.edit_version ?? null,
       edit_metadata_source: signal.edit_metadata_source ?? null,
+      ...(signal.is_secondary_future_signal === true
+        ? {
+            is_secondary_future_signal: true,
+            primary_event_at: signal.primary_event_at ?? null,
+          }
+        : {}),
     });
   }
 
@@ -2054,6 +2066,12 @@ function collectTiboRecoveryEvidenceSignals(
       edit_history_tweet_ids: signal.edit_history_tweet_ids ?? null,
       edit_version: signal.edit_version ?? null,
       edit_metadata_source: signal.edit_metadata_source ?? null,
+      ...(signal.is_secondary_future_signal === true
+        ? {
+            is_secondary_future_signal: true,
+            primary_event_at: signal.primary_event_at ?? null,
+          }
+        : {}),
     });
   }
   return result;
@@ -2110,6 +2128,12 @@ export function collectBankedDistributionSignals(
       edit_history_tweet_ids: signal.edit_history_tweet_ids ?? null,
       edit_version: signal.edit_version ?? null,
       edit_metadata_source: signal.edit_metadata_source ?? null,
+      ...(signal.is_secondary_future_signal === true
+        ? {
+            is_secondary_future_signal: true,
+            primary_event_at: signal.primary_event_at ?? null,
+          }
+        : {}),
     });
   }
 

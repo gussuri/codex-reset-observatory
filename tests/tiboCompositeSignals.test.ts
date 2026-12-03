@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import test from "node:test";
 
 import { getLocalRadarData } from "../lib/radar";
@@ -15,7 +17,11 @@ import {
   setTiboSecondaryManualOverride,
 } from "../lib/radar/tiboSecondarySignal";
 import type { ActiveTiboSignal } from "../lib/radar/types";
-import type { FormalTiboResetSignal } from "../lib/radar/tiboHistory";
+import {
+  collectOfficialTiboNoticeSignals,
+  findRelatedTiboNoticeCluster,
+  type FormalTiboResetSignal,
+} from "../lib/radar/tiboHistory";
 import { monitorRecoveryObservationsFor } from "./fixtures/monitorRecovery";
 
 const NOW = new Date("2026-08-24T09:10:00.000Z");
@@ -378,4 +384,165 @@ test("completed reset plus a secondary EOD official notice stays active when mon
 
   assert.equal(getLastForcedRecoveryResetAt(nextDayData, nextDayNow), "2026-12-03T02:00:00.000Z");
   assert.equal(getActiveOfficialNotice(nextDayData, null, nextDayNow), null);
+});
+
+test("findRelatedTiboNoticeCluster retains a secondary official notice across the primary reset boundary", () => {
+  const tweetCreatedAt = "2026-12-02T04:44:12.000Z";
+  const parent = completedPost(
+    "2127987172976529572",
+    "Took a while longer to propagate, but all done. Tomorrow, we reset again. Will just say that it will by by EOD and not a specific time to give a little more flexibility.",
+    futureSignal("official_notice", {
+      teaserStrength: "none",
+      confidence: 0.96,
+      evidenceQuote: "Tomorrow, we reset again. Will just say that it will by by EOD",
+      reasonJa: "完了報告とあわせて翌日の終業時（EOD）までの再リセットを公式に予告しています。",
+      expiresAt: "2026-12-03T15:59:59.000Z",
+      temporal: {
+        status: "resolved",
+        version: "tibo-temporal-v10",
+        temporalExpression: "tomorrow by EOD",
+        temporalKind: "relative_day",
+        temporalPrecision: "range",
+        timezone: "PST",
+        confidence: 0.95,
+        expectedStartAt: "2026-12-02T08:00:00.000Z",
+        expectedEndAt: "2026-12-03T07:59:59.000Z",
+        resolutionSource: "deterministic",
+      },
+    }),
+    tweetCreatedAt,
+  );
+  parent.expires_at = "2026-12-03T15:59:59.000Z";
+
+  const notices = collectOfficialTiboNoticeSignals([parent], [parent]);
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0]?.tweet_id, "2127987172976529572#secondary");
+  assert.equal(notices[0]?.is_secondary_future_signal, true);
+  assert.equal(notices[0]?.primary_event_at, tweetCreatedAt);
+
+  const cluster = findRelatedTiboNoticeCluster(
+    notices,
+    "2127987172976529572#secondary",
+    "2026-12-03T07:39:38.765Z",
+    {
+      previousResetAt: "2026-12-02T04:47:33.613Z",
+      previousResetWindow: {
+        executionWindowStartAt: "2026-12-02T04:45:33.752Z",
+        executionWindowEndAt: "2026-12-02T04:47:33.613Z",
+      },
+    },
+  );
+  assert.deepEqual(cluster.map((n) => n.tweet_id), ["2127987172976529572#secondary"]);
+});
+
+test("secondary-notice-backed estimate links history without leaking #secondary or altering prior reset", () => {
+  const tweetCreatedAt = "2026-12-02T04:44:12.000Z";
+  const evalNow = new Date("2026-12-03T07:45:00.000Z");
+  const priorNotice: ActiveTiboSignal = {
+    tweet_id: "2127647342405054646",
+    text: "Global reset tomorrow around 4pm PST. We're so back",
+    tweet_url: "https://x.com/thsottiaux/status/2127647342405054646",
+    tweet_created_at: "2026-12-01T06:13:50.000Z",
+    signal_type: "official_notice",
+    confidence: 0.99,
+    verification_status: "auto_unverified",
+    classification_source: "gemini",
+    expires_at: "2026-12-02T08:00:00.000Z",
+  };
+  const parent = completedPost(
+    "2127987172976529572",
+    "Took a while longer to propagate, but all done. Tomorrow, we reset again. Will just say that it will by by EOD and not a specific time to give a little more flexibility.",
+    futureSignal("official_notice", {
+      teaserStrength: "none",
+      confidence: 0.96,
+      evidenceQuote: "Tomorrow, we reset again. Will just say that it will by by EOD",
+      reasonJa: "完了報告とあわせて翌日の終業時（EOD）までの再リセットを公式に予告しています。",
+      expiresAt: "2026-12-03T15:59:59.000Z",
+      temporal: {
+        status: "resolved",
+        version: "tibo-temporal-v10",
+        temporalExpression: "tomorrow by EOD",
+        temporalKind: "relative_day",
+        temporalPrecision: "range",
+        timezone: "PST",
+        confidence: 0.95,
+        expectedStartAt: "2026-12-02T08:00:00.000Z",
+        expectedEndAt: "2026-12-03T07:59:59.000Z",
+        resolutionSource: "deterministic",
+      },
+    }),
+    tweetCreatedAt,
+  );
+  parent.expires_at = "2026-12-03T15:59:59.000Z";
+
+  const recoveryDay1 = monitorRecoveryObservationsFor([
+    { tweet_id: "2127647342405054646", tweet_created_at: tweetCreatedAt },
+  ]).map((observation) => ({
+    ...observation,
+    id: "rec-day1",
+    previousObservedAt: "2026-12-02T04:45:33.752Z",
+    observedAt: "2026-12-02T04:47:33.613Z",
+  }));
+  const estimateDay1 = buildResetExecutionEstimate({
+    resetEventKey: "tibo-reset-2127647342405054646",
+    tiboAnnouncedAt: priorNotice.tweet_created_at,
+    tiboPrimaryTweetId: priorNotice.tweet_id,
+    officialNoticeTweetId: priorNotice.tweet_id,
+    officialNoticeAt: priorNotice.tweet_created_at,
+    tiboSourceTweetIds: [priorNotice.tweet_id],
+    usageObservation: recoveryDay1[0],
+  });
+
+  const recoveryDay2 = monitorRecoveryObservationsFor([
+    { tweet_id: "2127987172976529572", tweet_created_at: "2026-12-03T07:39:38.765Z" },
+  ]).map((observation) => ({
+    ...observation,
+    id: "8cada320-8a4d-4205-aa92-23b41ebffa31",
+    matchedTiboTweetId: null,
+    previousObservedAt: "2026-12-03T07:31:39.393Z",
+    observedAt: "2026-12-03T07:39:38.765Z",
+  }));
+  const estimateDay2 = buildResetExecutionEstimate({
+    resetEventKey: "usage-reset-8cada320-8a4d-4205-aa92-23b41ebffa31",
+    tiboAnnouncedAt: tweetCreatedAt,
+    tiboPrimaryTweetId: "2127987172976529572#secondary",
+    tiboSourceTweetIds: ["2127987172976529572#secondary"],
+    officialNoticeTweetId: "2127987172976529572#secondary",
+    officialNoticeAt: tweetCreatedAt,
+    usageObservation: recoveryDay2[0],
+  });
+
+  const data = getLocalRadarData({
+    calculationNow: evalNow,
+    activeTiboSignals: [priorNotice, parent],
+    recentTiboSignals: [priorNotice, parent],
+    codexRecoveryObservations: [recoveryDay1[0], recoveryDay2[0]],
+    resetExecutionEstimates: [estimateDay1, estimateDay2].filter(
+      (estimate): estimate is NonNullable<typeof estimate> => Boolean(estimate),
+    ),
+  });
+
+  const snapshot = toPublicRadarSnapshot(data, "ja", { calculationNow: evalNow });
+  assert.doesNotMatch(JSON.stringify(snapshot), /#secondary/);
+  assert.equal(snapshot.viewModel.activeWindow.active, false);
+
+  const day2Item = snapshot.viewModel.recentHistory.find(
+    (item) => item.key === "usage-reset-8cada320-8a4d-4205-aa92-23b41ebffa31",
+  );
+  assert.ok(day2Item);
+  assert.equal(day2Item.signalAt, tweetCreatedAt);
+  assert.equal(day2Item.source, parent.tweet_url);
+  assert.equal(day2Item.details?.noticeType, "告知あり");
+
+  const day1Item = snapshot.viewModel.recentHistory.find(
+    (item) => item.key === "tibo-reset-2127647342405054646",
+  );
+  assert.ok(day1Item);
+  assert.equal(day1Item.resetAt, "2026-12-02T04:47:33.613Z");
+
+  const routeSource = fs.readFileSync(
+    path.join(process.cwd(), "app/api/webhook/codex-usage/route.ts"),
+    "utf8",
+  );
+  assert.match(routeSource, /NOTICE_COLUMNS\s*=[\s\S]*secondary_signal/);
 });

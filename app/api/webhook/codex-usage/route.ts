@@ -60,13 +60,14 @@ import { buildBankedGrantObservationWrite } from "@/lib/codexUsageBankedGrant";
 import { resolveBankedAssociation as resolveSharedBankedAssociation } from "@/lib/codexUsageBankedAssociation";
 import type { BankedPostAssociationDecision } from "@/lib/radar/resetPostAssociation";
 import { getTrustedTiboEditIdentity, type TiboEditIdentityUpdate } from "@/lib/radar/tiboEditIdentity";
+import { getEffectiveTiboSecondarySignal } from "@/lib/radar/tiboSecondarySignal";
 import { isVerifiedTiboFutureReplyNoticeInExecutionWindow } from "@/lib/radar/tiboFutureReplyNotice";
 import {
   notifyPendingForcedResetAssociation,
   runForcedResetSecondOpinionReview,
 } from "@/lib/radar/bankedSecondOpinion";
 
-const NOTICE_COLUMNS = "tweet_id,text,tweet_url,tweet_created_at,expires_at,signal_type,confidence,verification_status,classification_source,is_reply,is_quote,quote_context_text,quote_tweet_url,quote_author_handle,reply_to_handles,reply_context_text,source_context_snapshot,source_context_revision_hashes,source_context_classified_revision_hashes,source_context_generation,ai_confidence,ai_signal_type,ai_classification_status,ai_temporal_expression,ai_temporal_kind,ai_temporal_direction,ai_notice_timing_status,ai_evidence_quote,ai_contextual_reset_assessment,ai_contextual_reset_tweet_id,ai_temporal_precision,ai_temporal_timezone,ai_temporal_confidence,temporal_expression,temporal_kind,temporal_precision,temporal_timezone,temporal_confidence,temporal_resolution_source,temporal_resolution_version,expected_start_at,expected_end_at,temporal_resolution_status,logical_post_id,edit_history_tweet_ids,edit_version,edit_metadata_source";
+const NOTICE_COLUMNS = "tweet_id,text,tweet_url,tweet_created_at,expires_at,signal_type,confidence,verification_status,classification_source,secondary_signal,is_reply,is_quote,quote_context_text,quote_tweet_url,quote_author_handle,reply_to_handles,reply_context_text,source_context_snapshot,source_context_revision_hashes,source_context_classified_revision_hashes,source_context_generation,ai_confidence,ai_signal_type,ai_classification_status,ai_temporal_expression,ai_temporal_kind,ai_temporal_direction,ai_notice_timing_status,ai_evidence_quote,ai_contextual_reset_assessment,ai_contextual_reset_tweet_id,ai_temporal_precision,ai_temporal_timezone,ai_temporal_confidence,temporal_expression,temporal_kind,temporal_precision,temporal_timezone,temporal_confidence,temporal_resolution_source,temporal_resolution_version,expected_start_at,expected_end_at,temporal_resolution_status,logical_post_id,edit_history_tweet_ids,edit_version,edit_metadata_source";
 const REGULAR_COLUMNS = "schedule_key,window_start_at,window_end_at,representative_at,scheduled_at,completed_at,cycle_type,reset_method,scope,record_kind,status,correction_reason,corrected_at";
 const TIBO_EDIT_CHAIN_PAGE_SIZE = 500;
 const MAX_TIBO_EDIT_CHAIN_ROWS = 5000;
@@ -341,7 +342,10 @@ async function hasActiveOfficialNotice(
     : null;
   const hasOlderOneShotOfficialNotice = candidateSignals.some((signal) => {
     const signalTime = Date.parse(signal.tweet_created_at ?? "");
-    return signal.signal_type === "official_notice" &&
+    const hasSecondaryNotice =
+      signal.signal_type === "reset_executed" &&
+      getEffectiveTiboSecondarySignal(signal.secondary_signal)?.signalType === "official_notice";
+    return (signal.signal_type === "official_notice" || hasSecondaryNotice) &&
       getOfficialNoticeConsumption(signal.tweet_id) === "one_shot" &&
       Number.isFinite(signalTime) &&
       executionWindowStartTime !== null &&
@@ -449,10 +453,14 @@ async function hasActiveOfficialNotice(
     ? recoverySignals.find((signal) => signal.tweet_id === activeNotice.id && signal.is_reply === true)
     : undefined;
   const futureReplyProof = selectedFutureReply
-    ? Object.fromEntries(NOTICE_COLUMNS.split(",").map((column) => [
-        column,
-        (selectedFutureReply as unknown as Record<string, unknown>)[column] ?? null,
-      ]))
+    ? Object.fromEntries(
+        NOTICE_COLUMNS.split(",")
+          .filter((column) => column !== "secondary_signal")
+          .map((column) => [
+            column,
+            (selectedFutureReply as unknown as Record<string, unknown>)[column] ?? null,
+          ]),
+      )
     : null;
   return {
     active: Boolean(activeNotice),
@@ -981,9 +989,16 @@ async function processCodexUsageSnapshot(
         },
       );
       const representativeNotice = selectRepresentativeTiboNotice(relatedNoticeSignals);
+      const isSecondaryNotice = Boolean(
+        representativeNotice &&
+          !recoveryNotice.futureReplyClaim?.eventKey &&
+          relatedNoticeSignals[0]?.tweet_id.endsWith("#secondary"),
+      );
       const estimate = representativeNotice
         ? buildResetExecutionEstimate({
-            resetEventKey: `tibo-reset-${recoveryNotice.futureReplyClaim?.eventKey || relatedNoticeSignals[0]!.tweet_id}`,
+            resetEventKey: isSecondaryNotice
+              ? "usage-reset-pending"
+              : `tibo-reset-${recoveryNotice.futureReplyClaim?.eventKey || relatedNoticeSignals[0]!.tweet_id}`,
             tiboAnnouncedAt: relatedNoticeSignals[0]!.tweet_created_at,
             tiboPrimaryTweetId: representativeNotice.tweet_id,
             tiboSourceTweetIds: relatedNoticeSignals.map((relatedNotice) => relatedNotice.tweet_id),
@@ -997,7 +1012,10 @@ async function processCodexUsageSnapshot(
             isMonitorObserved: true,
           });
       if (!estimate) return NextResponse.json({ error: "Usage monitor storage unavailable" }, { status: 503 });
-      executionEstimate = buildResetExecutionEstimateWrite(estimate);
+      executionEstimate = buildResetExecutionEstimateWrite(
+        estimate,
+        isSecondaryNotice || !representativeNotice ? { monitorObserved: true } : undefined,
+      );
       estimateObserved = true;
     } catch {
       console.warn("[Codex usage] notice-backed reset execution estimate failed", { reason: "request_failed" });
@@ -1101,7 +1119,10 @@ async function processCodexUsageSnapshot(
   });
   if (atomicResponse) return atomicResponse;
 
-  if (executionEstimate?.reset_event_key === "usage-reset-pending") {
+  if (
+    executionEstimate?.reset_event_key === "usage-reset-pending" &&
+    !executionEstimate.official_notice_tweet_id
+  ) {
     await notifyPendingForcedResetAssociation({
       observation: {
         observedAt: snapshot.observedAt,

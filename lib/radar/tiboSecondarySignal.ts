@@ -142,7 +142,7 @@ export const TIBO_SECONDARY_PRIMARY_RECOVERY_TOLERANCE_MS = 60 * 60 * 1000;
  */
 export function doesSecondaryFutureSignalFollowBoundary(
   signal: {
-    is_secondary_future_signal?: boolean;
+    is_secondary_future_signal?: boolean | null;
     primary_event_at?: string | null;
     expected_start_at?: string | null;
     temporal_resolution_status?: string | null;
