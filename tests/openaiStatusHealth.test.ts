@@ -72,10 +72,10 @@ function codexIncident(overrides: Record<string, unknown> = {}) {
   };
 }
 
-test("keeps an explicit unresolved Codex incident active for display when components are operational", async () => {
+test("keeps a fresh investigating major Codex incident active for display when components are operational", async () => {
   const result = await fetchOpenAIStatusSignals(
     {},
-    statusFixtureFetch(codexIncident()),
+    statusFixtureFetch(codexIncident({ status: "investigating", impact: "major" })),
   );
 
   assert.ok(
@@ -86,38 +86,61 @@ test("keeps an explicit unresolved Codex incident active for display when compon
   assert.equal(result.data.codexOperationalStatus, "active");
 });
 
-test("treats a non-operational Codex component as an active display condition", async () => {
-  const result = await fetchOpenAIStatusSignals(
-    {},
-    statusFixtureFetch(null, [{ name: "Codex Web", status: "degraded" }]),
-  );
+test("treats only partial_outage or major_outage Codex component statuses as active outages", async () => {
+  for (const severeStatus of ["partial_outage", "major_outage"]) {
+    const result = await fetchOpenAIStatusSignals(
+      {},
+      statusFixtureFetch(null, [{ name: "Codex Web", status: severeStatus }]),
+    );
+    assert.equal(result.data.codexOperationalStatus, "active");
+  }
 
-  assert.equal(result.data.codexOperationalStatus, "active");
+  for (const mildStatus of ["degraded_performance", "under_maintenance", "degraded"]) {
+    const result = await fetchOpenAIStatusSignals(
+      {},
+      statusFixtureFetch(null, [{ name: "Codex Web", status: mildStatus }]),
+    );
+    assert.equal(result.data.codexOperationalStatus, "none");
+  }
 });
 
-test("marks a Codex incident resolved within two hours as recovered", async () => {
+test("marks a major Codex incident resolved within two hours as recovered and ignores resolved minor incidents", async () => {
   const resolvedAt = relativeIso(1.5);
-  const result = await fetchOpenAIStatusSignals(
+  const majorResult = await fetchOpenAIStatusSignals(
     {},
     statusFixtureFetch(
       codexIncident({
         status: "resolved",
+        impact: "major",
         updated_at: resolvedAt,
         resolved_at: resolvedAt,
       }),
     ),
   );
+  assert.equal(majorResult.data.codexOperationalStatus, "recovered");
 
-  assert.equal(result.data.codexOperationalStatus, "recovered");
+  const minorResult = await fetchOpenAIStatusSignals(
+    {},
+    statusFixtureFetch(
+      codexIncident({
+        status: "resolved",
+        impact: "minor",
+        updated_at: resolvedAt,
+        resolved_at: resolvedAt,
+      }),
+    ),
+  );
+  assert.equal(minorResult.data.codexOperationalStatus, "none");
 });
 
-test("stops showing a resolved Codex incident as recovered after two hours", async () => {
+test("stops showing a resolved major Codex incident as recovered after two hours", async () => {
   const resolvedAt = relativeIso(2.1);
   const result = await fetchOpenAIStatusSignals(
     {},
     statusFixtureFetch(
       codexIncident({
         status: "resolved",
+        impact: "major",
         updated_at: resolvedAt,
         resolved_at: resolvedAt,
       }),
@@ -269,12 +292,42 @@ test("does not treat host integration degradation alone as an active Codex outag
   assert.equal(result.data.activeCodexIncidents, 0);
 });
 
-test("treats host integration degradation as active when accompanied by an explicit Codex incident", async () => {
-  const result = await fetchOpenAIStatusSignals(
+test("treats host integration partial_outage as active when accompanied by a fresh major Codex incident", async () => {
+  const severeResult = await fetchOpenAIStatusSignals(
     {},
     statusFixtureFetch(
       {
         id: "codex-desktop-incident-fixture",
+        name: "Issues with Codex in ChatGPT Desktop",
+        status: "investigating",
+        impact: "major",
+        created_at: relativeIso(1),
+        updated_at: relativeIso(1),
+        resolved_at: null,
+        incident_updates: [
+          {
+            body: "Some Codex desktop users may experience unexpected errors.",
+            status: "investigating",
+          },
+        ],
+      },
+      [
+        { name: "Codex in ChatGPT Desktop", status: "partial_outage" },
+        { name: "Codex Web", status: "operational" },
+        { name: "Codex API", status: "operational" },
+      ],
+    ),
+  );
+
+  assert.equal(severeResult.data.codexOperationalStatus, "active");
+  assert.equal(severeResult.data.affectedCodexComponents, 1);
+  assert.equal(severeResult.data.activeCodexIncidents, 0); // suppressed count due to core operational, but status is active
+
+  const mildResult = await fetchOpenAIStatusSignals(
+    {},
+    statusFixtureFetch(
+      {
+        id: "codex-desktop-minor-fixture",
         name: "Issues with Codex in ChatGPT Desktop",
         status: "investigating",
         impact: "minor",
@@ -296,9 +349,9 @@ test("treats host integration degradation as active when accompanied by an expli
     ),
   );
 
-  assert.equal(result.data.codexOperationalStatus, "active");
-  assert.equal(result.data.affectedCodexComponents, 1);
-  assert.equal(result.data.activeCodexIncidents, 0); // suppressed count due to core operational, but status is active
+  assert.equal(mildResult.data.codexOperationalStatus, "none");
+  assert.equal(mildResult.data.affectedCodexComponents, 0);
+  assert.equal(mildResult.data.activeCodexIncidents, 0);
 });
 
 test("classifies two non-JSON status responses as invalid", async () => {
@@ -404,4 +457,73 @@ test("marks two usable status responses as ok", async () => {
 
   assert.deepStrictEqual(result.health, { state: "ok" });
   assert.deepStrictEqual(result.data.history, LOCAL_OPENAI_STATUS_HISTORY);
+});
+
+test("ignores monitoring, minor, and stale OpenAI Codex incidents so non-reset issues do not show as active", async () => {
+  // 1. Reproduction of real stale monitoring/none ticket (01M917EE0Y1DMFPWYC5PNV4KP1)
+  const zombieResult = await fetchOpenAIStatusSignals(
+    {},
+    statusFixtureFetch(
+      {
+        id: "01M917EE0Y1DMFPWYC5PNV4KP1",
+        name: "Intermittent errors starting and resuming Codex Cloud tasks",
+        status: "monitoring",
+        impact: "none",
+        created_at: relativeIso(62.5),
+        updated_at: relativeIso(62),
+        resolved_at: null,
+        incident_updates: [
+          {
+            body: "Codex Cloud is currently operating normally. We're monitoring for a recurrence.",
+            status: "monitoring",
+          },
+        ],
+      },
+      [{ name: "Codex in ChatGPT Desktop", status: "operational" }],
+    ),
+  );
+  assert.equal(zombieResult.data.codexOperationalStatus, "none");
+  assert.equal(zombieResult.data.activeCodexIncidents, 0);
+  assert.equal(zombieResult.data.statusIncidents24h, 0);
+
+  // 2. Fresh major incident already in monitoring (mitigated) -> none
+  const monitoringMajorResult = await fetchOpenAIStatusSignals(
+    {},
+    statusFixtureFetch(
+      codexIncident({ status: "monitoring", impact: "major" }),
+    ),
+  );
+  assert.equal(monitoringMajorResult.data.codexOperationalStatus, "none");
+
+  // 3. Fresh investigating minor incident -> none
+  const minorInvestigatingResult = await fetchOpenAIStatusSignals(
+    {},
+    statusFixtureFetch(
+      codexIncident({ status: "investigating", impact: "minor" }),
+    ),
+  );
+  assert.equal(minorInvestigatingResult.data.codexOperationalStatus, "none");
+
+  // 4. Stale (>24h) investigating major incident -> none
+  const staleMajorResult = await fetchOpenAIStatusSignals(
+    {},
+    statusFixtureFetch(
+      codexIncident({
+        status: "investigating",
+        impact: "major",
+        created_at: relativeIso(30),
+        updated_at: relativeIso(24.5),
+      }),
+    ),
+  );
+  assert.equal(staleMajorResult.data.codexOperationalStatus, "none");
+
+  // 5. Fresh identified critical incident -> active
+  const criticalIdentifiedResult = await fetchOpenAIStatusSignals(
+    {},
+    statusFixtureFetch(
+      codexIncident({ status: "identified", impact: "critical" }),
+    ),
+  );
+  assert.equal(criticalIdentifiedResult.data.codexOperationalStatus, "active");
 });

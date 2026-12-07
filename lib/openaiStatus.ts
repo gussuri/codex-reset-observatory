@@ -12,8 +12,12 @@ const OPENAI_STATUS_INCIDENTS_URL =
 
 const FETCH_TIMEOUT_MS = 8000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+const ACTIVE_INCIDENT_FRESHNESS_MS = DAY_MS;
 const CODEX_RECOVERY_WINDOW_MS = 2 * 60 * 60 * 1000;
 const STATUS_INCIDENT_URL_BASE = "https://status.openai.com/incidents";
+const SEVERE_INCIDENT_IMPACTS = new Set(["major", "critical"]);
+const ACTIVE_INCIDENT_STATUSES = new Set(["investigating", "identified"]);
+const SEVERE_COMPONENT_OUTAGE_STATUSES = new Set(["major_outage", "partial_outage"]);
 
 type StatuspageComponent = {
   id?: string;
@@ -133,14 +137,13 @@ export async function fetchOpenAIStatusSignals(
   );
 
   const affectedCoreCodexComponents = coreCodexComponents.filter(
-    (component) =>
-      component.status && component.status !== "operational",
+    (component) => isSevereComponentOutage(component.status),
   ).length;
 
   const codexIncidents =
     incidents.data?.incidents?.filter((incident) => isCodexIncident(incident)) ?? [];
   const activeCodexIncidents = codexIncidents.filter(
-    (incident) => !isResolvedIncident(incident),
+    (incident) => isResetRelevantActiveCodexIncident(incident),
   );
   const recentCodexIncidents = codexIncidents.filter((incident) =>
     isRecentIncident(incident),
@@ -148,8 +151,7 @@ export async function fetchOpenAIStatusSignals(
 
   const hasCoreComponentData = coreCodexComponents.length > 0;
   const affectedIntegrationComponents = hostIntegrationComponents.filter(
-    (component) =>
-      component.status && component.status !== "operational",
+    (component) => isSevereComponentOutage(component.status),
   ).length;
 
   // An integration component (e.g. Codex in ChatGPT Desktop) only counts as an
@@ -435,6 +437,38 @@ export function isCodexIncident(incident: StatuspageIncident): boolean {
   return updateBodies.some((body) => hasAffirmativeCodexImpact(body));
 }
 
+export function isSevereComponentOutage(status: string | null | undefined): boolean {
+  return Boolean(
+    status && SEVERE_COMPONENT_OUTAGE_STATUSES.has(status.trim().toLowerCase()),
+  );
+}
+
+export function isMajorOrCriticalIncidentImpact(impact: string | null | undefined): boolean {
+  return Boolean(
+    impact && SEVERE_INCIDENT_IMPACTS.has(impact.trim().toLowerCase()),
+  );
+}
+
+export function isResetRelevantActiveCodexIncident(
+  incident: StatuspageIncident,
+  now: Date = new Date(),
+): boolean {
+  if (isResolvedIncident(incident)) return false;
+
+  const status = incident.status?.trim().toLowerCase() ?? "";
+  if (!ACTIVE_INCIDENT_STATUSES.has(status)) return false;
+  if (!isMajorOrCriticalIncidentImpact(incident.impact)) return false;
+
+  const incidentTime = getIncidentTime(incident);
+  const nowTime = now.getTime();
+  return (
+    incidentTime > 0 &&
+    Number.isFinite(nowTime) &&
+    nowTime - incidentTime >= 0 &&
+    nowTime - incidentTime <= ACTIVE_INCIDENT_FRESHNESS_MS
+  );
+}
+
 export function getCodexOperationalStatus({
   codexComponents,
   codexIncidents,
@@ -449,7 +483,7 @@ export function getCodexOperationalStatus({
   now?: Date;
 }): CodexOperationalStatus {
   const activeIncidents = codexIncidents.filter(
-    (incident) => !isResolvedIncident(incident),
+    (incident) => isResetRelevantActiveCodexIncident(incident, now),
   );
   const hasActiveIncident = activeIncidents.length > 0;
 
@@ -457,22 +491,22 @@ export function getCodexOperationalStatus({
     isCoreCodexComponent(component.name),
   );
   const hasAffectedCoreComponent = coreComponents.some(
-    (component) => component.status && component.status !== "operational",
+    (component) => isSevereComponentOutage(component.status),
   );
   if (hasAffectedCoreComponent) {
     return "active";
   }
 
   // If no explicitly recognized core components are present, check if any
-  // non-host-integration Codex component is degraded
+  // non-host-integration Codex component is severely degraded
   const nonIntegrationComponents = codexComponents.filter(
     (component) => !isHostIntegrationComponent(component.name),
   );
-  if (nonIntegrationComponents.some((c) => c.status && c.status !== "operational")) {
+  if (nonIntegrationComponents.some((c) => isSevereComponentOutage(c.status))) {
     return "active";
   }
 
-  // An active, verified Codex incident means active status
+  // An active, severe, fresh Codex incident means active status
   if (hasActiveIncident) {
     return "active";
   }
@@ -483,14 +517,15 @@ export function getCodexOperationalStatus({
   const hasAffectedIntegrationComponent = codexComponents.some(
     (component) =>
       isHostIntegrationComponent(component.name) &&
-      component.status &&
-      component.status !== "operational",
+      isSevereComponentOutage(component.status),
   );
   if (hasAffectedIntegrationComponent && hasActiveIncident) {
     return "active";
   }
 
   const hasRecentResolution = codexIncidents.some((incident) => {
+    if (!isMajorOrCriticalIncidentImpact(incident.impact)) return false;
+
     const resolvedAt = getDateTime(incident.resolved_at);
     if (resolvedAt === 0) return false;
 
