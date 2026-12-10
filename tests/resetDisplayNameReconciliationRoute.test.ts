@@ -200,7 +200,7 @@ test("workflow calls the production route with CRON_SECRET only and no local ins
   const workflowPath = path.join(process.cwd(), ".github", "workflows", "reconcile-reset-display-names.yml");
   const workflow = fs.readFileSync(workflowPath, "utf8");
 
-  assert.match(workflow, /cron:\s*["']?\*\/10 \* \* \* \*["']?/);
+  assert.match(workflow, /cron:\s*["']?0 \*\/3 \* \* \*["']?/);
   assert.match(workflow, /workflow_dispatch:/);
   assert.match(workflow, /group:\s*reset-display-name-reconciliation/);
   assert.match(workflow, /cancel-in-progress:\s*false/);
