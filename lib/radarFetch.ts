@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { unstable_cache } from "next/cache";
 import { createClient } from "@supabase/supabase-js";
 import { fetchOpenAIStatusSignals } from "@/lib/openaiStatus";
@@ -85,10 +86,10 @@ import { isVerifiedTiboFutureReplyNotice } from "@/lib/radar/tiboFutureReplyNoti
 
 export const API_CACHE_CONTROL =
   "public, max-age=60, s-maxage=600, stale-while-revalidate=300";
-export const RADAR_CORE_CACHE_TTL_SECONDS = 15 * 60;
-export const TIBO_HISTORY_CACHE_TTL_SECONDS = 15 * 60;
-export const RESET_DISPLAY_NAME_CACHE_TTL_SECONDS = 60 * 60;
-export const PREDICTION_HISTORY_CACHE_TTL_SECONDS = 15 * 60;
+export const RADAR_CORE_CACHE_TTL_SECONDS = 60 * 60;
+export const TIBO_HISTORY_CACHE_TTL_SECONDS = 6 * 60 * 60;
+export const RESET_DISPLAY_NAME_CACHE_TTL_SECONDS = 6 * 60 * 60;
+export const PREDICTION_HISTORY_CACHE_TTL_SECONDS = 6 * 60 * 60;
 export const PUBLIC_RADAR_SNAPSHOT_BUCKET_SECONDS = 10 * 60;
 export const PUBLIC_RADAR_SNAPSHOT_CACHE_RETENTION_SECONDS = 60 * 60;
 export const RADAR_PAGE_CACHE_TTL_SECONDS = 60 * 60;
@@ -466,12 +467,12 @@ async function fetchRawTiboSignals(expiryBoundaryIso: string): Promise<DataFetch
   }
 }
 
-// 2. Module-scoped unstable_cache wrapper (60s TTL, scoped to active Tibo data)
+// 2. Module-scoped unstable_cache wrapper (1h fallback TTL, tag-invalidated on writes)
 const getCachedTiboSignals = unstable_cache(
   fetchRawTiboSignals,
   getRadarCacheKeyParts("tibo-signals-cache-v2"),
   {
-    revalidate: 60,
+    revalidate: 60 * 60,
     tags: [RADAR_CACHE_TAGS.tiboActive],
   }
 );
@@ -535,7 +536,7 @@ const getCachedTimedTiboSignals = unstable_cache(
   fetchRawTimedTiboSignals,
   getRadarCacheKeyParts("tibo-timed-signals-cache-v1"),
   {
-    revalidate: 60,
+    revalidate: 60 * 60,
     tags: [RADAR_CACHE_TAGS.tiboTimed],
   },
 );
@@ -611,6 +612,12 @@ function getTiboHistoryCursor(row: FormalTiboResetSignal | undefined): TiboHisto
 function getTiboHistoryCursorKey(cursor: TiboHistoryCursor) {
   return cursor.tweetCreatedAt + "\u0000" + cursor.tweetId;
 }
+
+export const CANONICAL_TIBO_HISTORY_SIGNAL_FILTER = [
+  "signal_type.in.(official_notice,reset_executed,teaser)",
+  "and(signal_type.eq.irrelevant,text.ilike.*banked*)",
+  "and(signal_type.eq.irrelevant,verification_status.eq.rejected)",
+].join(",");
 
 export function buildCanonicalTiboHistoryFilter(
   cursor?: TiboHistoryCursor,
@@ -749,7 +756,9 @@ async function fetchRawTiboHistorySignals(): Promise<TiboHistoryReadResult> {
         .select(fields) as unknown as TiboHistoryQueryBuilder;
       const filteredQuery = includeReplies
         ? query
-        : query.or(buildCanonicalTiboHistoryFilter(cursor, includeFormalReplyProofs));
+        : query
+            .or(buildCanonicalTiboHistoryFilter(cursor, includeFormalReplyProofs))
+            .or(CANONICAL_TIBO_HISTORY_SIGNAL_FILTER);
       return await filteredQuery
         .order("tweet_created_at", { ascending: false })
         .order("tweet_id", { ascending: false })
@@ -1011,7 +1020,7 @@ const getCachedRegularResetEvents = unstable_cache(
   () => fetchRawRegularResetEvents(),
   getRadarCacheKeyParts("regular-reset-events-cache-v1"),
   {
-    revalidate: 60,
+    revalidate: 60 * 60,
     tags: [RADAR_CACHE_TAGS.regularResetEvents],
   },
 );
@@ -1056,7 +1065,7 @@ const getCachedCodexRecoveryObservations = unstable_cache(
   () => fetchRawCodexRecoveryObservations(),
   getRadarCacheKeyParts("codex-recovery-observations-cache-v2"),
   {
-    revalidate: 30,
+    revalidate: 60 * 60,
     tags: [RADAR_CACHE_TAGS.recoveryObservations],
   },
 );
@@ -1101,7 +1110,7 @@ const getCachedResetExecutionEstimates = unstable_cache(
   () => fetchRawResetExecutionEstimates(),
   getRadarCacheKeyParts("reset-execution-estimates-cache-v2"),
   {
-    revalidate: 30,
+    revalidate: 60 * 60,
     tags: [RADAR_CACHE_TAGS.resetExecutionEstimates],
   },
 );
@@ -1143,7 +1152,7 @@ const getCachedTiboFormalAdoptions = unstable_cache(
   () => fetchRawTiboFormalAdoptions(),
   getRadarCacheKeyParts("tibo-formal-adoptions-cache-v1"),
   {
-    revalidate: 30,
+    revalidate: 60 * 60,
     tags: [RADAR_CACHE_TAGS.formalAdoptions],
   },
 );
@@ -1463,6 +1472,8 @@ type FetchCurrentRadarDataOptions = {
   bypassCache?: boolean;
   /** Selects the reset-name row projection for this internal read. */
   resetDisplayNameReadMode?: ResetDisplayNameReadMode;
+  /** Skip reading prediction_history_training_projections when callers do not need probability training state. */
+  includeTrainingState?: boolean;
 };
 
 function createEmptyNextGenerationTrainingState(
@@ -1698,6 +1709,9 @@ export async function fetchCurrentRadarData(
 ): Promise<RadarData> {
   const calculationNow = options.calculationNow ?? new Date();
   const data = await fetchCurrentRadarDataBase(options, calculationNow);
+  if (options.includeTrainingState === false) {
+    return data;
+  }
   const trainingState = await readNextGenerationTrainingState(
     data,
     calculationNow,
@@ -1742,6 +1756,7 @@ type SharedRadarCoreLoad = {
 // single-flight prevents concurrent misses on one server instance from
 // rebuilding the same Supabase-backed core more than once.
 let radarCoreInFlight: Promise<SharedRadarCoreLoad> | null = null;
+const preloadedRadarCoreStorage = new AsyncLocalStorage<SharedRadarSnapshotInput>();
 
 export function getPublicRadarSnapshotCalculationBucket(
   calculationNow: Date | number = Date.now(),
@@ -2068,6 +2083,8 @@ async function loadSharedRadarCore(): Promise<SharedRadarCoreLoad> {
 }
 
 export async function fetchSharedRadarCore() {
+  const preloaded = preloadedRadarCoreStorage.getStore();
+  if (preloaded) return preloaded;
   if (!radarCoreInFlight) radarCoreInFlight = loadSharedRadarCore();
   const inFlight = radarCoreInFlight;
   try {
@@ -2095,9 +2112,12 @@ export async function fetchPublicRadarSnapshot(
     options.calculationNow ?? new Date(),
     options.limitHistory ?? true,
   );
-  const bundle = await getCachedPublicRadarSnapshotBundle(
-    dimensions.calculationBucket,
-    dimensions.limitHistory,
+  const core = await fetchSharedRadarCore();
+  const bundle = await preloadedRadarCoreStorage.run(core, () =>
+    getCachedPublicRadarSnapshotBundle(
+      dimensions.calculationBucket,
+      dimensions.limitHistory,
+    ),
   );
   return bundle[locale];
 }
@@ -2106,7 +2126,10 @@ export async function fetchRandomResetHeatmapEventTimes(
   calculationNow: Date | number = new Date(),
 ) {
   const { calculationBucket } = getRandomResetHeatmapCacheDimensions(calculationNow);
-  return getCachedRandomResetHeatmapEventTimes(calculationBucket);
+  const core = await fetchSharedRadarCore();
+  return preloadedRadarCoreStorage.run(core, () =>
+    getCachedRandomResetHeatmapEventTimes(calculationBucket),
+  );
 }
 
 export async function fetchRadarPageData(
@@ -2120,10 +2143,13 @@ export async function fetchRadarPageData(
     options.limitHistory ?? true,
     options.includeHeatmap ?? true,
   );
-  return getCachedRadarPageData(
-    dimensions.locale,
-    dimensions.calculationBucket,
-    dimensions.limitHistory,
-    dimensions.includeHeatmap,
+  const core = await fetchSharedRadarCore();
+  return preloadedRadarCoreStorage.run(core, () =>
+    getCachedRadarPageData(
+      dimensions.locale,
+      dimensions.calculationBucket,
+      dimensions.limitHistory,
+      dimensions.includeHeatmap,
+    ),
   );
 }

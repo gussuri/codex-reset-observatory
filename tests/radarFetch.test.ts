@@ -11,6 +11,7 @@ import {
   associateTiboNotices,
   buildCanonicalTiboHistoryFilter,
   buildPublicRadarSnapshotBundle,
+  CANONICAL_TIBO_HISTORY_SIGNAL_FILTER,
   getEffectiveRadarCalculationNow,
   getRadarPageCacheDimensions,
   getRandomResetHeatmapCacheDimensions,
@@ -64,14 +65,14 @@ function noticeSignal(tweetId: string, createdAt: string): TiboNoticeSignal {
   };
 }
 
-test("shared Radar core uses a fifteen-minute normal cache TTL", () => {
-  assert.equal(RADAR_CORE_CACHE_TTL_SECONDS, 15 * 60);
+test("shared Radar core uses an hourly fallback cache TTL", () => {
+  assert.equal(RADAR_CORE_CACHE_TTL_SECONDS, 60 * 60);
 });
 
-test("slow source caches use bounded TTLs while live signal caches stay short", () => {
-  assert.equal(TIBO_HISTORY_CACHE_TTL_SECONDS, 15 * 60);
-  assert.equal(RESET_DISPLAY_NAME_CACHE_TTL_SECONDS, 60 * 60);
-  assert.equal(PREDICTION_HISTORY_CACHE_TTL_SECONDS, 15 * 60);
+test("slow source caches use six-hour fallback TTLs with tag invalidation", () => {
+  assert.equal(TIBO_HISTORY_CACHE_TTL_SECONDS, 6 * 60 * 60);
+  assert.equal(RESET_DISPLAY_NAME_CACHE_TTL_SECONDS, 6 * 60 * 60);
+  assert.equal(PREDICTION_HISTORY_CACHE_TTL_SECONDS, 6 * 60 * 60);
   assert.ok(TIBO_HISTORY_CACHE_TTL_SECONDS >= RADAR_CORE_CACHE_TTL_SECONDS);
   assert.ok(RESET_DISPLAY_NAME_CACHE_TTL_SECONDS >= TIBO_HISTORY_CACHE_TTL_SECONDS);
 });
@@ -1204,5 +1205,70 @@ test("normalizes formal reset expires_at timestamps and keeps online BANKED comp
     else process.env.SUPABASE_URL = previousUrl;
     if (previousServiceRoleKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
     else process.env.SUPABASE_SERVICE_ROLE_KEY = previousServiceRoleKey;
+  }
+});
+
+test("canonical history filter restricts signal types while preserving banked completion and rejected rows", async () => {
+  assert.match(CANONICAL_TIBO_HISTORY_SIGNAL_FILTER, /signal_type\.in\.\(official_notice,reset_executed,teaser\)/);
+  assert.match(CANONICAL_TIBO_HISTORY_SIGNAL_FILTER, /and\(signal_type\.eq\.irrelevant,text\.ilike\.\*banked\*\)/);
+  assert.match(CANONICAL_TIBO_HISTORY_SIGNAL_FILTER, /and\(signal_type\.eq\.irrelevant,verification_status\.eq\.rejected\)/);
+
+  const previousUrl = process.env.SUPABASE_URL;
+  const previousServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const originalFetch = globalThis.fetch;
+  process.env.SUPABASE_URL = "https://example.supabase.co";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+
+  const seenPaths: string[] = [];
+  const canonicalHistoryUrls: URL[] = [];
+  globalThis.fetch = async (input) => {
+    const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+    seenPaths.push(url.pathname);
+    if (url.hostname === "status.openai.com") {
+      return url.pathname.endsWith("summary.json")
+        ? new Response(JSON.stringify({ page: {}, status: { indicator: "none" }, components: [] }), { status: 200 })
+        : new Response(JSON.stringify({ page: {}, incidents: [] }), { status: 200 });
+    }
+    if (url.pathname === "/rest/v1/tibo_signals" && url.searchParams.get("limit") === String(TIBO_HISTORY_PAGE_SIZE)) {
+      canonicalHistoryUrls.push(url);
+    }
+    return new Response("[]", { status: 200, headers: { "content-type": "application/json", "content-range": "*/0" } });
+  };
+
+  try {
+    await fetchCurrentRadarData({
+      calculationNow: new Date("2026-12-10T00:00:00.000Z"),
+      bypassCache: true,
+      includeTrainingState: false,
+    });
+    assert.equal(canonicalHistoryUrls.length, 1);
+    const orParams = canonicalHistoryUrls[0].searchParams.getAll("or");
+    assert.equal(orParams.length, 2);
+    assert.match(orParams[0], /is_reply\.is\.null/);
+    assert.match(orParams[1], /signal_type\.in\.\(official_notice,reset_executed,teaser\)/);
+    assert.match(orParams[1], /text\.ilike\.\*banked\*/);
+    assert.match(orParams[1], /verification_status\.eq\.rejected/);
+    assert.equal(seenPaths.some((p) => p.includes("prediction_history_training_projections")), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+    if (previousUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = previousUrl;
+    if (previousServiceRoleKey === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = previousServiceRoleKey;
+  }
+});
+
+test("outer public snapshot, heatmap, and page fetchers preload shared core outside unstable_cache", () => {
+  const source = readFileSync(resolve("lib/radarFetch.ts"), "utf8");
+  for (const fnName of [
+    "export async function fetchPublicRadarSnapshot(",
+    "export async function fetchRandomResetHeatmapEventTimes(",
+    "export async function fetchRadarPageData(",
+  ]) {
+    const start = source.indexOf(fnName);
+    assert.notEqual(start, -1, `missing ${fnName}`);
+    const body = source.slice(start, start + 700);
+    assert.match(body, /const core = await fetchSharedRadarCore\(\);/);
+    assert.match(body, /preloadedRadarCoreStorage\.run\(core,\s*\(\)\s*=>/);
   }
 });

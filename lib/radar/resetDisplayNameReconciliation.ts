@@ -697,6 +697,7 @@ export async function reconcileResetDisplayNames(
       bypassCache: true,
       calculationNow,
       resetDisplayNameReadMode: "full",
+      includeTrainingState: false,
     }))
   )(now);
   const history = options.canonicalHistory ?? getCanonicalResetHistoryForDisplayNameReconciliation(data);
