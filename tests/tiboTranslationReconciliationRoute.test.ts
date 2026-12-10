@@ -156,7 +156,7 @@ test("translation reconciliation workflow uses only the protected production rou
     resolve(".github/workflows/reconcile-tibo-translations.yml"),
     "utf8",
   );
-  assert.match(workflow, /cron:\s*["']?\*\/30 \* \* \* \*["']?/);
+  assert.match(workflow, /cron:\s*["']?0 \*\/3 \* \* \*["']?/);
   assert.match(workflow, /workflow_dispatch:/);
   assert.match(workflow, /group:\s*tibo-translation-reconciliation/);
   assert.match(workflow, /secrets\.CRON_SECRET/);
