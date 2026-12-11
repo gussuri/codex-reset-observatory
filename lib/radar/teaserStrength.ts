@@ -44,6 +44,8 @@ export type TiboSignalInterpretationOptions = {
   ignoreCreatedAtLookback?: boolean;
   /** UI presentation may keep a strong teaser while its resolved window is live. */
   allowResolvedStrongUiTeaserBeyondLookback?: boolean;
+  /** Temporary policy for the public notice panel only. */
+  ignoreOfficialConfidenceForDisplay?: boolean;
 };
 
 const RESET_TEASER_LOOKBACK_MS = 48 * 60 * 60 * 1000;
@@ -248,14 +250,18 @@ function hasAuthorOwnedExplicitFutureResetReplyEvidence(
   return hasResolvedFutureWindow(signal, now);
 }
 
-function isOfficialNoticeEligible(signal: ResetTeaserSignal) {
+function isOfficialNoticeEligible(
+  signal: ResetTeaserSignal,
+  ignoreConfidenceForDisplay: boolean,
+) {
   if (isTiboUnscheduledOfficialNoticeEligible(signal)) return true;
   if (signal.signal_type !== "official_notice" ||
       signal.verification_status === "rejected" ||
       signal.is_quote === true ||
-      typeof signal.confidence !== "number" ||
-      !Number.isFinite(signal.confidence) ||
-      signal.confidence < 0.95) {
+      (!ignoreConfidenceForDisplay && (
+        typeof signal.confidence !== "number" ||
+        !Number.isFinite(signal.confidence) ||
+        signal.confidence < 0.95))) {
     return false;
   }
 
@@ -354,7 +360,10 @@ export function interpretTiboSignal(
 ): TiboSignalInterpretation {
   const effectiveStrength = getEffectiveTeaserStrength(signal);
   const rejected = signal.verification_status === "rejected";
-  const officialNoticeEligible = isOfficialNoticeEligible(signal);
+  const officialNoticeEligible = isOfficialNoticeEligible(
+    signal,
+    options.ignoreOfficialConfidenceForDisplay === true,
+  );
   const probabilityTeaserEligible = !rejected &&
     signal.signal_type === "teaser" &&
     signal.is_reply !== true &&

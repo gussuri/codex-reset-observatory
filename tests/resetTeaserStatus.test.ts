@@ -407,7 +407,7 @@ test("automatic official replies require explicit reset evidence in the author t
   assert.equal(interpretTiboSignal(quotedReply, NOW).officialNoticeEligible, false);
 });
 
-test("author-owned explicit future reset replies are strong UI teasers without changing probability or history", () => {
+test("author-owned future reset replies stay strong activity teasers while the notice panel ignores confidence", () => {
   const calculationNow = new Date("2026-09-27T01:00:00.000Z");
   const target = activitySignal(
     "2103963215885701493",
@@ -472,7 +472,7 @@ test("author-owned explicit future reset replies are strong UI teasers without c
   assert.equal(withTarget.latestTiboActivity?.temporalResolutionStatus, "resolved");
   assert.equal(withTarget.latestTiboActivity?.expectedStartAt, "2026-09-28T07:00:00.000Z");
   assert.equal(withTarget.latestTiboActivity?.expectedEndAt, "2026-10-05T07:00:00.000Z");
-  assert.equal(withTarget.viewModel.activeWindow.active, false);
+  assert.equal(withTarget.viewModel.activeWindow.kind, "official");
   assert.equal(withTarget.lastRandomResetAt, withoutTarget.lastRandomResetAt);
   assert.deepEqual(withTarget.viewModel.recentHistory, withoutTarget.viewModel.recentHistory);
   for (const horizon of ["12h", "24h", "48h", "72h"] as const) {
@@ -483,7 +483,7 @@ test("author-owned explicit future reset replies are strong UI teasers without c
   }
 });
 
-test("keeps a strong resolved-window UI teaser through its expected end without changing forecast inputs", () => {
+test("keeps a strong resolved-window activity teaser and the notice without changing forecast inputs", () => {
   const createdAt = "2026-09-26T21:41:35.000Z";
   const target = activitySignal(
     "2103963215885701493",
@@ -554,12 +554,12 @@ test("keeps a strong resolved-window UI teaser through its expected end without 
   assert.equal(beyondLookback.latestTiboActivity?.classification, "teaser");
   assert.equal(beyondLookback.latestTiboActivity?.teaserStrength, "strong");
   assert.equal(beyondLookback.latestTiboActivity?.expectedEndAt, target.expected_end_at);
-  assert.equal(beyondLookback.viewModel.activeWindow.active, false);
+  assert.equal(beyondLookback.viewModel.activeWindow.kind, "official");
 
   const withoutTarget = snapshotAt("2026-09-29T06:00:00.000Z", false);
   assert.equal(beyondLookback.lastRandomResetAt, withoutTarget.lastRandomResetAt);
   assert.deepEqual(beyondLookback.viewModel.recentHistory, withoutTarget.viewModel.recentHistory);
-  assert.deepEqual(beyondLookback.viewModel.activeWindow, withoutTarget.viewModel.activeWindow);
+  assert.equal(withoutTarget.viewModel.activeWindow.kind, "none");
   for (const horizon of ["12h", "24h", "48h", "72h"] as const) {
     assert.equal(
       beyondLookback.viewModel[`probability${horizon}`],

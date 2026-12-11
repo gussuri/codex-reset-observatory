@@ -239,6 +239,7 @@ export type RadarCalculationContext = {
     publishedProbabilityRuntime?: PublishedProbabilityRuntime;
     signalEvaluation: LocalSignalEvaluation;
     activeOfficialNotice: ReturnType<typeof getActiveOfficialNotice>;
+    displayOfficialNotice: ReturnType<typeof getActiveOfficialNotice>;
     probabilityOfficialNotice: ReturnType<typeof getActiveOfficialNotice>;
     probabilityCalculation: PublishedProbabilityCalculation;
     randomElapsedDiagnostics: DisplayElapsedDiagnostics | null;
@@ -408,11 +409,13 @@ export function getRadarViewModel(
 
   let signalEvaluation: LocalSignalEvaluation;
   let activeOfficialNotice: ReturnType<typeof getActiveOfficialNotice>;
+  let displayOfficialNotice: ReturnType<typeof getActiveOfficialNotice>;
   let probabilityOfficialNotice: ReturnType<typeof getActiveOfficialNotice>;
 
   if (isCacheHit && cached) {
     signalEvaluation = cached.signalEvaluation;
     activeOfficialNotice = cached.activeOfficialNotice;
+    displayOfficialNotice = cached.displayOfficialNotice;
     probabilityOfficialNotice = cached.probabilityOfficialNotice;
   } else {
     signalEvaluation =
@@ -426,6 +429,19 @@ export function getRadarViewModel(
       false,
       false,
       canonicalHistoryContext,
+    );
+    // Only the public notice panel ignores the classification score.
+    displayOfficialNotice = getActiveOfficialNotice(
+      source,
+      signalEvaluation.latestResetAt,
+      calculationNow,
+      LOCAL_OBSERVATION_SIGNALS,
+      null,
+      false,
+      false,
+      canonicalHistoryContext,
+      false,
+      { ignoreOfficialConfidenceForDisplay: true },
     );
     probabilityOfficialNotice = getActiveOfficialNotice(
       source,
@@ -493,6 +509,7 @@ export function getRadarViewModel(
       publishedProbabilityRuntime,
       signalEvaluation,
       activeOfficialNotice,
+      displayOfficialNotice,
       probabilityOfficialNotice,
       probabilityCalculation,
       randomElapsedDiagnostics,
@@ -516,7 +533,7 @@ export function getRadarViewModel(
       : undefined) ?? latestCompletedLocalWindow;
   const activeWindow = getDisplayResetNotice(
     getActiveWindow(
-      activeOfficialNotice,
+      displayOfficialNotice,
       locale,
       signalEvaluation.latestResetAt,
       calculationNow,
@@ -539,7 +556,13 @@ export function getRadarViewModel(
     probability24h,
     probability48h,
     probability72h,
-    action: getRecommendedAction(activeWindow, probability24h, locale),
+    action: getRecommendedAction(
+      activeOfficialNotice?.id === displayOfficialNotice?.id
+        ? activeWindow
+        : getActiveWindow(activeOfficialNotice, locale, signalEvaluation.latestResetAt, calculationNow),
+      probability24h,
+      locale,
+    ),
     lastUpdated:
       source?.checked_at ??
       source?.monitored_at ??

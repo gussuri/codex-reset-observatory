@@ -1116,6 +1116,7 @@ export function getActiveOfficialNotice(
   includeTerminatedExecutionEvidence = false,
   canonicalHistoryContext?: CanonicalResetHistoryContext,
   excludeBankedDistributionForProbability = false,
+  noticeDisplayOptions?: { ignoreOfficialConfidenceForDisplay?: boolean },
 ): ActiveOfficialNotice | null {
   // Notice consumption has a narrower meaning than the display/recovery
   // boundary: a regular-only reset must not consume an official notice,
@@ -1215,7 +1216,7 @@ export function getActiveOfficialNotice(
       const consumption = getOfficialNoticeConsumption(signal.tweet_id);
       const isPersistent = consumption === "persistent";
       if (
-        !interpretTiboSignal(signal, now).officialNoticeEligible ||
+        !interpretTiboSignal(signal, now, noticeDisplayOptions).officialNoticeEligible ||
         (excludeBankedDistributionForProbability && isBankedDistributionNotice(signal.text)) ||
         (isOfficialNoticeTerminatedAt(signal.tweet_id, now) && !includeTerminatedExecutionEvidence) ||
         (!isPersistent && isSupersededBankedNotice(signal, rawSignals))
