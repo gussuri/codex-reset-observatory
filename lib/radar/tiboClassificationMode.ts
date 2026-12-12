@@ -132,9 +132,12 @@ export function selectTiboClassification(
 
   if (mode === "primary" || mode === "hybrid") {
     if (isValidGeminiClassification(aiResult)) {
-      // A successful AI call can still miss a literal announcement. Keep its
-      // audit intact and attribute the selected notice to the deterministic rule.
-      if (ruleResult.signalType === "official_notice" && ruleResult.directNoticeEvidence &&
+      // Rescue only direct announcements and strong rule evidence. Retain
+      // the AI audit and never turn a hint into a scheduled notice.
+      const directNotice = ruleResult.signalType === "official_notice" && ruleResult.directNoticeEvidence;
+      const directHint = ruleResult.signalType === "teaser" && ruleResult.teaserStrength === "strong" &&
+        (!aiResult.teaserStrength || aiResult.teaserStrength === "none");
+      if ((directNotice || directHint) &&
         !ruleResult.isReply && !ruleResult.isQuote &&
         aiResult.signalType === "irrelevant" &&
         (!aiResult.rawAudit || aiResult.rawAudit.signalType === "irrelevant") &&
@@ -212,6 +215,8 @@ export function buildTiboClassificationResponse(
     aiStatus: aiResult?.status ?? "skipped",
     ruleSignalType: ruleResult.signalType,
     aiSignalType,
-    teaserStrength: aiResult?.teaserStrength ?? null,
+    teaserStrength: selected.signalType === "teaser" && selected.classificationSource !== "gemini"
+      ? ruleResult.teaserStrength ?? null
+      : aiResult?.teaserStrength ?? null,
   };
 }

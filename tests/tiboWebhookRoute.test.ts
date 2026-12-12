@@ -3094,3 +3094,38 @@ test("one AI call preserves the audit and recovers direct and secondary reset no
     restoreEnvironment(previous);
   }
 });
+
+test("rule-only webhook persists hint strength without inventing an AI classification", async () => {
+  const previous = Object.fromEntries(
+    ENV_KEYS.map((key) => [key, process.env[key]]),
+  ) as Partial<Record<(typeof ENV_KEYS)[number], string | undefined>>;
+  const requestBodies: unknown[] = [];
+  process.env.TIBO_WEBHOOK_SECRET = "test-webhook-secret";
+  process.env.SUPABASE_URL = "https://example.supabase.co";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+  process.env.GEMINI_CLASSIFICATION_MODE = "off";
+  process.env.GEMINI_API_KEY = "test-gemini-key";
+  process.env.GEMINI_MODEL = "gemini-3.5-flash-lite";
+  process.env.GEMINI_TRANSLATION_MODE = "off";
+
+  const restoreFetch = installSupabaseWebhookMock(requestBodies);
+  try {
+    const tweetId = "2131494304573215099";
+    const response = await POST(buildRequest({
+      tweetId, tweetUrl: 'https://x.com/thsottiaux/status/' + tweetId,
+      text: "I might reset usage limits for everyone tomorrow. No promises.",
+    }));
+    assert.equal(response.status, 200);
+    const row = requestBodies.find((body) =>
+      (body as Record<string, unknown>)?.tweet_id === tweetId,
+    ) as Record<string, unknown>;
+    assert.equal(row.signal_type, "teaser");
+    assert.equal(row.teaser_strength, "strong");
+    assert.equal(row.ai_teaser_strength, null);
+    assert.equal(row.ai_classification_status, "skipped");
+    assert.equal((await response.json()).teaserStrength, "strong");
+  } finally {
+    restoreFetch();
+    restoreEnvironment(previous);
+  }
+});

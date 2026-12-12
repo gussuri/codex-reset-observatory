@@ -85,6 +85,14 @@ function hasResetCreditTerm(text: string) {
   return BANKED_RESET_TERM_PATTERN.test(text);
 }
 
+// A dated grant to an explicit broad audience is distribution, not a
+// forced reset. Require a complete statement, not "if everyone gets ...".
+const SCHEDULED_BROAD_GRANT = /(?:^|[.!]\s+)(?:everyone|all (?:paid )?users) (?:gets?|will (?:get|receive)) (?:a|another) banked reset (?:tomorrow|tonight)(?=[.!]|$)/i;
+
+export function hasScheduledBroadGrant(text: string) {
+  return SCHEDULED_BROAD_GRANT.test(text.trim());
+}
+
 function hasDistributionTerm(text: string) {
   return text.split(NOTICE_CLAUSE_SEPARATOR).some((clause) => {
     if (
@@ -206,6 +214,7 @@ export function isBankedDistributionNotice(text: string | null | undefined) {
   if (typeof text !== "string") return false;
   const normalized = text.trim();
   return normalized.length > 0 && (
+    hasScheduledBroadGrant(normalized) ||
     normalized.split(NOTICE_CLAUSE_SEPARATOR).some((clause) =>
       hasResetCreditTerm(clause) &&
       (!hasPersonalBankedOperation(clause) || hasBroadBankedDistributionClause(clause)) &&

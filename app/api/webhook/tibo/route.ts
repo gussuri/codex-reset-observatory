@@ -74,7 +74,6 @@ import {
   createTiboFormalReplyAdmissionProof,
   getCurrentTiboFormalReplyAdmissionProof,
 } from "@/lib/radar/tiboFormalReplyAdmission";
-import { getEffectiveTeaserStrength } from "@/lib/radar/teaserStrength";
 import { translateWithGeminiWithRetry } from "@/lib/radar/geminiTranslation";
 import {
   isTiboTranslationValid,
@@ -1138,21 +1137,9 @@ async function handleTiboWebhookPost(
       : expiresAt;
 
     const isQuote = ruleResult.isQuote || replyMetadata.isQuote === true;
-    const effectiveTeaserStrength =
-      effectiveClassification.signalType === "teaser"
-        ? (contextSafetyDecision?.teaserStrength ??
-           aiResult?.teaserStrength ??
-           getEffectiveTeaserStrength({
-             signal_type: effectiveClassification.signalType,
-             confidence: effectiveClassification.confidence,
-             text: text,
-             is_reply: ruleResult.isReply,
-             is_quote: isQuote,
-             reply_context_text: replyMetadata.replyContextText,
-             quote_context_text: replyMetadata.quoteContextText,
-             ai_teaser_strength: aiResult?.teaserStrength ?? null,
-           }))
-        : (contextSafetyDecision?.teaserStrength ?? null);
+    const effectiveTeaserStrength = effectiveClassification.signalType === "teaser"
+      ? classificationResponse.teaserStrength
+      : contextSafetyDecision?.teaserStrength ?? null;
 
     const payload = {
       tweet_id: tweetId,

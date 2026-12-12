@@ -1,5 +1,5 @@
 import type { ClassificationSignalType } from "./classification";
-import { getTiboClassificationSafetyDecision } from "./classification";
+import { getResetIntentConstraint, getTiboClassificationSafetyDecision } from "./classification";
 import type { TeaserStrength } from "./teaserStrength";
 import {
   type TiboEvidenceContext,
@@ -320,6 +320,27 @@ export function getTiboContextSafetyDecision(
       teaserStrength: "none",
       reasonJa: "Context safety guard: the AI did not identify a verified same-event global reset reference for this post.",
     };
+  }
+
+  if (input.selectedSignalType !== "reset_executed") {
+    const constraint = getResetIntentConstraint(authorText);
+    const unrelatedShortReply = input.isReply && input.replyContextText &&
+      /^(?:maybe|perhaps|possibly)\b[^\w]*$/i.test(authorText) &&
+      !EXPLICIT_RESET_CONTEXT_PATTERN.test(input.replyContextText);
+    if (constraint === "exclude" || unrelatedShortReply ||
+        (input.selectedSignalType === "official_notice" && constraint === "question") ||
+        getTiboClassificationSafetyDecision(authorText, "teaser").reasonCode === "explicit_negation") {
+      return {
+        signalType: "irrelevant", teaserStrength: "none",
+        reasonJa: "利用枠の予告や匂わせとして採用できない対象・否定・質問です。",
+      };
+    }
+    if (input.selectedSignalType === "official_notice" && constraint === "tentative") {
+      return {
+        signalType: "teaser", teaserStrength: input.aiTeaserStrength === "strong" ? "strong" : "weak",
+        reasonJa: "実施の可能性への言及にとどまるため匂わせとして扱います。",
+      };
+    }
   }
 
   const contextualResetAccepted = input.contextualResetAssessment === "same_global_reset" &&

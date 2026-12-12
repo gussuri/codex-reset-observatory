@@ -1,5 +1,6 @@
 import {
   hasFutureBankedDistributionIntent,
+  hasScheduledBroadGrant,
   isBankedDistributionNotice,
   isBankedDistributionCompletionSignal,
   isBroadBankedDistributionNotice,
@@ -18,6 +19,7 @@ export type ClassificationResult = {
   isReply: boolean;
   isQuote: boolean;
   directNoticeEvidence?: string;
+  teaserStrength?: "strong" | "weak" | null;
 };
 
 export type TiboReplyClassificationMetadata = {
@@ -405,19 +407,55 @@ export function getTiboClassificationSafetyDecision(
   };
 }
 
+// Only explicit usage-reset clues qualify for rule-only strength. A product
+// announcement, date, or emoji by itself needs the semantic classifier.
+const TECHNICAL_RESET = /\b(?:password|passcode|database|server|cache|settings|factory|device|test)\s+reset\b|\breset\s+(?:(?:my|your|the|a)\s+)?(?:password|passcode|device)\b|\breset(?:\s+button)?\s+(?:in|for|on)\s+(?:the\s+)?(?:test\s+)?(?:database|settings|preferences|app|desktop|ui|server|device)\b/i;
+const PERSONAL_RESET = /\b(?:my|your|his|her)\s+(?:(?:personal|weekly|daily|own|usage|rate|limits?)\s+){0,4}resets?\b(?!\s+button)/i;
+const RETRACTION = /\b(?:just kidding|just joking|scratch that|never mind|actually no|not happening)\b/i;
+const DENIED_BUTTON = /\b(?:won't|will not|not going to|never|don't)\s+(?:press|hit|push|use)\b[^.!?]{0,40}\breset button\b/i;
+const TENTATIVE_RESET = /\b(?:maybe|perhaps|possibly|might|considering|thinking about|tempted to)\b[^.!?\n]{0,65}\breset\b|\breset\b[^.!?\n]{0,45}\b(?:maybe|perhaps|possibly|might)\b/i;
+const RESET_QUESTION = /\breset\b[^.!?\n]{0,90}\?/i;
+const TIME_CUE = /\b(?:tonight|tomorrow|later today|this (?:morning|evening|afternoon)|in (?:an?|\d+|one|two|three) (?:minutes?|hours?)|(?:at|by) \d{1,2}(?::\d{2})?\s*(?:am|pm))\b/i;
+
+export function getResetIntentConstraint(text: string): "exclude" | "tentative" | "question" | null {
+  if (!/\bresets?\b/i.test(text) || hasCurrentResetExecution(text)) return null;
+  const normalized = normalizedClassificationText(text);
+  if (TECHNICAL_RESET.test(text) || PERSONAL_RESET.test(text) || hasExplicitNonUsageResetObject(text) || DENIED_BUTTON.test(normalized) ||
+      (RETRACTION.test(text) && /\breset\b/i.test(text.split(RETRACTION)[0]))) return "exclude";
+  if (RESET_QUESTION.test(text) && !/\b(?:should (?:i|we)|thinking about|tempted to)\b/i.test(text)) return "question";
+  if (TENTATIVE_RESET.test(text) && !isPureHypotheticalReset(text) &&
+      !hasExplicitNonUsageResetObject(text)) return "tentative";
+  return null;
+}
+
+function getRuleTeaserStrength(text: string): "strong" | "weak" | null {
+  if (getResetIntentConstraint(text) === "exclude" || hasExplicitNonUsageResetObject(text)) return null;
+  if (isQuotedAt(text, text.search(/\breset\b/i))) return null;
+  if (hasRecentResetButtonAcquisition(text)) return "strong";
+  if (HISTORICAL_RESET_PATTERN.test(text)) return null;
+  const button = /\breset button\b/i.test(text);
+  const intent = TENTATIVE_RESET.test(text) || (button && /\b(?:press|push|hit|use|should we|tempted|incoming)\b/i.test(text));
+  if (!intent) return null;
+  return TIME_CUE.test(text) && ((button && /\b(?:press|push|hit|use)\b/i.test(text)) || /\b(?:usage limits?|global reset|reset everyone)\b/i.test(text))
+    ? "strong" : "weak";
+}
+
 // Require a whole author sentence. A clock alone, an embedded question or a
 // reference to someone else's reset is insufficient to override an AI miss.
 const NOTICE_CLOCK = String.raw`(?:(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:am|pm)|(?:[01]?\d|2[0-3]):[0-5]\d)(?:\s+(?:PST|PDT|PT|UTC|GMT|EST|EDT|ET|JST))?`;
+const NOTICE_SUBJECT = String.raw`(?:(?:the|another|a)\s+)?(?:(?:global|full)\s+)?reset`;
+const NOTICE_DELIVERY = String.raw`(?:(?:lands?|landing|will\s+land)\s+)?`;
+const NOTICE_TIME = String.raw`(?:(?:tomorrow\s+)?(?:by|at|around)\s+${NOTICE_CLOCK}|(?:in|within)\s+(?:the\s+next\s+)?(?:an?|one|two|three|four|\d+)\s+(?:minutes?|hours?|days?)|in\s+the\s+next\s+(?:minute|hour|day)|tomorrow|tonight|coming\s+soon)`;
 const DIRECT_NOTICE_SENTENCE = new RegExp(
-  String.raw`(?:^|[.!]\s+)((?:(?:global|full)\s+)?reset\s+(?:(?:lands?\s+)?(?:by|at|tomorrow\s+(?:around|at|by))\s+${NOTICE_CLOCK}|coming\s+soon|tomorrow|tonight)|tomorrow,?\s+we\s+reset\s+again)(?=[.!](?:\s|$)|$)`,
-  "i",
+  String.raw`(?:^|[.!]\s+|\n\s*)(?:day\s+\d+\s*\/\s*)?(${NOTICE_SUBJECT}\s+${NOTICE_DELIVERY}${NOTICE_TIME}|tomorrow,?\s+we\s+reset\s+again)(?:\s*\p{Extended_Pictographic}\uFE0F?)*(?=[.!](?:\s|$)|$)`,
+  "iu",
 );
 const UNSAFE_NOTICE_CONTEXT = /\b(?:if|unless|maybe|perhaps|might|could|hypothetical|kidding|joking|cancelled|canceled|yesterday|previously|personal|weekly|daily|password|server|cache|database|example|testing|actually no|never mind|scratch that|not happening)\b|\b(?:my|your|his|her)\s+(?:own\s+)?(?:reset|limits?|quota|account)\b/i;
 
 export function getDirectResetNoticeEvidence(text: string): string | undefined {
   if (UNSAFE_NOTICE_CONTEXT.test(text)) return undefined;
   const quote = DIRECT_NOTICE_SENTENCE.exec(text.trim())?.[1];
-  if (!quote || getTiboClassificationSafetyDecision(quote, "official_notice").signalType !== "official_notice") {
+  if (!quote || isQuotedAt(text, text.indexOf(quote)) || getTiboClassificationSafetyDecision(quote, "official_notice").signalType !== "official_notice") {
     return undefined;
   }
   return quote;
@@ -425,6 +463,10 @@ export function getDirectResetNoticeEvidence(text: string): string | undefined {
 
 function applyRuleSafetyDecision(text: string, result: ClassificationResult): ClassificationResult {
   const decision = getTiboClassificationSafetyDecision(text, result.signalType);
+  if (decision.signalType === "teaser" && !result.isReply && !result.isQuote) {
+    return { ...result, signalType: "teaser", reason: decision.reasonJa ?? result.reason,
+      teaserStrength: getRuleTeaserStrength(text) };
+  }
   if (decision.signalType === result.signalType && !decision.reasonJa) return result;
   return {
     ...result,
@@ -485,6 +527,7 @@ export function classifyTiboTweet(
   if (
     isBankedDistributionNotice(text) &&
     isBroadBankedDistributionNotice(text) &&
+    !getResetIntentConstraint(text) &&
     !isBankedDistributionCompletionSignal(text)
   ) {
     return applyRuleSafetyDecision(text, {
@@ -492,10 +535,21 @@ export function classifyTiboTweet(
       confidence: 0.96,
       reason: "Matched explicit broad BANKED account distribution announcement.",
       ...(!isReply && !isQuote && !UNSAFE_NOTICE_CONTEXT.test(text) &&
-        /\bbanked reset has been activated and should land in everyone['’]?s accounts\b/i.test(text)
+        (hasScheduledBroadGrant(text) || /\bbanked reset has been activated and should land in everyone['’]?s accounts\b/i.test(text))
         ? { directNoticeEvidence: text } : {}),
       isReply,
       isQuote,
+    });
+  }
+
+  const constraint = getResetIntentConstraint(text);
+  if (constraint === "exclude" || (constraint === "question" && !/\breset button\b/i.test(text))) {
+    return { signalType: "irrelevant", confidence: 0.2, reason: "No committed usage reset.", isReply, isQuote };
+  }
+  if (constraint === "tentative" && !isReply && !isQuote) {
+    return applyRuleSafetyDecision(text, {
+      signalType: "teaser", confidence: 0.85,
+      reason: "Tentative reset intent, without a commitment.", isReply, isQuote,
     });
   }
 
@@ -578,30 +632,15 @@ export function classifyTiboTweet(
   }
 
   // 3. 今後の実施予告 (official_notice)
-  const noticePatterns = [
-    "reset in ",
-    "reset tonight",
-    "reset tomorrow",
-    "reset scheduled",
-    "full reset coming",
-    "reset at ",
-    "reset within ",
-    "will reset",
-    "going to reset",
-    "preparing a reset",
-  ];
-
-  for (const pattern of noticePatterns) {
-    if (normalized.includes(pattern)) {
-      if (/\b(?:my|your|his|her|personal|weekly|daily)\s+reset\s+(?:at|in|tomorrow|tonight|within)\b/i.test(text)) continue;
-      return applyRuleSafetyDecision(text, {
-        signalType: "official_notice",
-        confidence: 0.96,
-        reason: `Matched official notice pattern: "${pattern}"`,
-        isReply,
-        isQuote,
-      });
-    }
+  // A bare "reset in" also occurs in product names and idioms. Require
+  // an actual duration, a schedule, or an explicit commitment.
+  const commitment = /\b(?:i|we)\s+(?:will|(?:am|are) going to)\s+reset\b|\b(?:usage|codex|rate)\s+limits?\s+will reset\b|\b(?:reset scheduled|full reset coming|preparing a reset)\b/i;
+  if (commitment.test(text) && !constraint && !UNSAFE_NOTICE_CONTEXT.test(text) &&
+      !isQuotedAt(text, text.search(commitment))) {
+    return applyRuleSafetyDecision(text, {
+      signalType: "official_notice", confidence: 0.96,
+      reason: "Matched a reset commitment.", isReply, isQuote,
+    });
   }
 
   // A recent first-person acquisition of the reset mechanism is a narrow
@@ -631,6 +670,8 @@ export function classifyTiboTweet(
     "soon",
     "should we",
     "time to press",
+    "might press",
+    "tempted to press",
     "tonight",
     "tomorrow",
     "working on",
