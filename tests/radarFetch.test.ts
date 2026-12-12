@@ -14,6 +14,7 @@ import {
   CANONICAL_TIBO_HISTORY_SIGNAL_FILTER,
   getEffectiveRadarCalculationNow,
   getRadarPageCacheDimensions,
+  getRadarProjectionGeneration,
   getRandomResetHeatmapCacheDimensions,
   getPublicRadarSnapshotCacheDimensions,
   getPublicRadarSnapshotCalculationBucket,
@@ -36,7 +37,7 @@ import {
   RESET_DISPLAY_NAME_CACHE_TTL_SECONDS,
   TIBO_HISTORY_CACHE_TTL_SECONDS,
 } from "../lib/radarFetch";
-import { getLocalRadarData } from "../lib/radar";
+import { getLocalRadarData, getRandomResetHeatmapEventTimes } from "../lib/radar";
 import { toPublicRadarSnapshot } from "../lib/radar/publicDto";
 import type { FormalTiboResetSignal, TiboNoticeSignal } from "../lib/radar/tiboHistory";
 
@@ -244,7 +245,9 @@ test("one public snapshot bundle matches the previous locale-by-locale DTOs", ()
         limitHistory,
         calculationNow: effectiveCalculationNow,
       });
-      assert.equal(JSON.stringify(bundle[locale]), JSON.stringify(expected));
+      expected.heatmapTimesMs = getRandomResetHeatmapEventTimes(data, effectiveCalculationNow).map(Date.parse);
+      assert.ok(expected.heatmapTimesMs.length > 0);
+      assert.deepEqual(bundle[locale], expected);
     }
   }
 });
@@ -274,7 +277,11 @@ test("homepage snapshot and heatmap share the calculation bucket contract", () =
   }
 });
 
-test("cached projections use refreshed core time within the bucket without changing the cache key", () => {
+test("refreshed cores split projection keys inside the same calculation bucket", () => {
+  const first = { generatedAt: "2026-09-01T00:01:00Z", stale: false };
+  const next = { ...first, generatedAt: "2026-09-01T00:05:00Z" };
+  assert.notEqual(getRadarProjectionGeneration(first), getRadarProjectionGeneration(next));
+  assert.notEqual(getRadarProjectionGeneration(first), getRadarProjectionGeneration({ ...first, stale: true }));
   const bucketStart = Date.parse("2026-09-01T00:00:00.000Z");
   const bucket = getPublicRadarSnapshotCalculationBucket(bucketStart);
 
@@ -896,6 +903,7 @@ test("a recent-only future reply keeps its source proof through the loader and p
     classification_source: "gemini",
     is_reply: false,
   };
+  let failRecent = false;
   let recentRows: Array<Record<string, unknown>> = [replyRow];
   process.env.SUPABASE_URL = "https://example.supabase.co";
   process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
@@ -922,6 +930,7 @@ test("a recent-only future reply keeps its source proof through the loader and p
       if (url.searchParams.has("expected_end_at")) return new Response("[]", { status: 200 });
       if (url.searchParams.has("expires_at")) return new Response("[]", { status: 200 });
       if (url.searchParams.get("limit") === String(TIBO_RECENT_MAX_ROWS)) {
+        if (failRecent) return new Response(JSON.stringify({ message: "recent failed" }), { status: 400 });
         return new Response(JSON.stringify(recentRows), {
           status: 200,
           headers: { "content-type": "application/json" },
@@ -1069,6 +1078,11 @@ test("a recent-only future reply keeps its source proof through the loader and p
       assert.notEqual(invalidSnapshot.viewModel.activeWindow.source, replyUrl, label);
       assert.notEqual(invalidSnapshot.latestTiboActivity?.sourceUrl, replyUrl, label);
     }
+
+    failRecent = true;
+    const failed = await loadSnapshot(replyRow);
+    assert.equal(failed.snapshot.dataHealth.sources.supabaseSignals.state, "degraded");
+    assert.equal(failed.snapshot.dataHealth.overall, "degraded");
   } finally {
     globalThis.fetch = originalFetch;
     if (previousUrl === undefined) delete process.env.SUPABASE_URL;
@@ -1269,6 +1283,7 @@ test("outer public snapshot, heatmap, and page fetchers preload shared core outs
     assert.notEqual(start, -1, `missing ${fnName}`);
     const body = source.slice(start, start + 700);
     assert.match(body, /const core = await fetchSharedRadarCore\(\);/);
+    assert.match(body, /getRadarProjectionGeneration\(core\)/);
     assert.match(body, /preloadedRadarCoreStorage\.run\(core,\s*\(\)\s*=>/);
   }
 });

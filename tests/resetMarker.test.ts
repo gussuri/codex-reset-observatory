@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import test from "node:test";
 
+import { shouldKeepCurrentSnapshot } from "../lib/radar/clientState";
 import type { PublicRadarSnapshot } from "../lib/radar/types";
 import { GET } from "../app/api/reset-marker/route";
 import { RESET_MARKER_CACHE_CONTROL } from "../lib/resetMarkerStore";
@@ -53,6 +54,24 @@ function snapshot(lastRandomResetAt: string | null): PublicRadarSnapshot {
     viewModel: {} as PublicRadarSnapshot["viewModel"],
   };
 }
+
+test("a stale edge response cannot roll back a confirmed marker, but healthy corrections can", () => {
+  const current = snapshot("2026-09-01T00:02:00Z");
+  const older = snapshot("2026-08-01T00:00:00Z");
+  assert.equal(shouldKeepCurrentSnapshot(current, older), true);
+  assert.equal(shouldKeepCurrentSnapshot(current, snapshot(null)), true);
+  assert.equal(shouldKeepCurrentSnapshot(current, snapshot("2026-09-01T00:03:00Z")), false);
+  older.dataHealth.generatedAt = "2026-09-01T00:04:00Z";
+  older.dataHealth.overall = "degraded";
+  assert.equal(shouldKeepCurrentSnapshot(current, older), true);
+  older.dataHealth.overall = "ok";
+  assert.equal(shouldKeepCurrentSnapshot(current, older), false);
+  older.dataHealth.generatedAt = "2026-09-01T00:01:00Z";
+  older.lastRandomResetAt = current.lastRandomResetAt;
+  assert.equal(shouldKeepCurrentSnapshot(current, older), true);
+  current.dataHealth.stale = true;
+  assert.equal(shouldKeepCurrentSnapshot(current, older), false);
+});
 
 test("initial marker establishes a baseline without requesting a full snapshot", () => {
   const initial = observeResetMarker(createResetMarkerState(), marker("m1"));

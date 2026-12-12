@@ -1442,7 +1442,7 @@ async function getTiboSignalBundle(
     rejectedResets,
     health: combineDataSourceHealth(
       activeResult.health,
-      historyResult.withReplies.health,
+      historyResult.recent?.health ?? historyResult.withReplies.health,
       historyResult.withoutReplies.health,
       timedResult.health,
     ),
@@ -1836,6 +1836,12 @@ type SharedRadarSnapshotInput = SharedRadarCore & {
   stale: boolean;
 };
 
+// Keep failed cold loads bounded even when each fallback has a fresh timestamp.
+export function getRadarProjectionGeneration(core: Pick<SharedRadarSnapshotInput, "generatedAt" | "stale">) {
+  return core.stale ? "stale:" + getPublicRadarSnapshotCalculationBucket(Date.parse(core.generatedAt))
+    : core.generatedAt;
+}
+
 export function buildPublicRadarSnapshotBundle(
   core: SharedRadarSnapshotInput,
   calculationBucket: number,
@@ -1844,7 +1850,11 @@ export function buildPublicRadarSnapshotBundle(
   const calculationNow = getEffectiveRadarCalculationNow(calculationBucket, core.generatedAt);
   const calculationContext = createRadarCalculationContext(core.data, calculationNow);
 
-  return {
+  const heatmapTimesMs = getRandomResetHeatmapEventTimes(
+    core.data, calculationNow, calculationContext.canonicalHistoryContext,
+  ).map(Date.parse);
+
+  const bundle = {
     ja: toPublicRadarSnapshot(core.data, "ja", {
       stale: core.stale,
       generatedAt: core.generatedAt,
@@ -1867,6 +1877,8 @@ export function buildPublicRadarSnapshotBundle(
       calculationContext,
     }),
   };
+  for (const snapshot of Object.values(bundle)) snapshot.heatmapTimesMs = heatmapTimesMs;
+  return bundle;
 }
 
 /**
@@ -1918,13 +1930,13 @@ const getCachedRadarCore = unstable_cache(
 
 /**
  * The arguments to unstable_cache are part of Next's generated cache key.
- * The bucket remains the cache identity, while a refreshed core timestamp
- * lets an invalidated entry observe a mid-bucket reset immediately.
+ * Include the preloaded core generation so a refresh within a bucket is visible.
  */
 const getCachedPublicRadarSnapshotBundle = unstable_cache(
   async (
     calculationBucket: number,
     limitHistory: boolean,
+    _generation: string,
   ): Promise<PublicRadarSnapshotBundle> => {
     const computeStartedAt = performance.now();
     try {
@@ -1947,7 +1959,7 @@ const getCachedPublicRadarSnapshotBundle = unstable_cache(
 );
 
 const getCachedRandomResetHeatmapEventTimes = unstable_cache(
-  async (calculationBucket: number): Promise<string[]> => {
+  async (calculationBucket: number, _generation: string): Promise<string[]> => {
     const core = await fetchSharedRadarCore();
     const calculationNow = getEffectiveRadarCalculationNow(calculationBucket, core.generatedAt);
     const calculationContext = createRadarCalculationContext(core.data, calculationNow);
@@ -1970,6 +1982,7 @@ const getCachedRadarPageData = unstable_cache(
     calculationBucket: number,
     limitHistory: boolean,
     includeHeatmap: boolean,
+    _generation: string,
   ) => {
     const totalStartedAt = performance.now();
     let fetchSharedRadarCoreMs: number | null = null;
@@ -2117,6 +2130,7 @@ export async function fetchPublicRadarSnapshot(
     getCachedPublicRadarSnapshotBundle(
       dimensions.calculationBucket,
       dimensions.limitHistory,
+      getRadarProjectionGeneration(core),
     ),
   );
   return bundle[locale];
@@ -2128,7 +2142,7 @@ export async function fetchRandomResetHeatmapEventTimes(
   const { calculationBucket } = getRandomResetHeatmapCacheDimensions(calculationNow);
   const core = await fetchSharedRadarCore();
   return preloadedRadarCoreStorage.run(core, () =>
-    getCachedRandomResetHeatmapEventTimes(calculationBucket),
+    getCachedRandomResetHeatmapEventTimes(calculationBucket, getRadarProjectionGeneration(core)),
   );
 }
 
@@ -2150,6 +2164,7 @@ export async function fetchRadarPageData(
       dimensions.calculationBucket,
       dimensions.limitHistory,
       dimensions.includeHeatmap,
+      getRadarProjectionGeneration(core),
     ),
   );
 }

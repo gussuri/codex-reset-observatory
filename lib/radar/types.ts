@@ -550,6 +550,8 @@ export type PublicRadarSnapshot = {
   checkedAt: string;
   updatedAt: string | null;
   lastRandomResetAt: string | null;
+  /** Canonical heatmap times from /api/current, in Unix milliseconds. */
+  heatmapTimesMs?: number[];
   dataHealth: PublicDataHealth;
   viewModel: PublicRadarViewModel;
   resetTeaserStatus?: TeaserStrength | "unknown";

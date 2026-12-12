@@ -18,6 +18,7 @@ import type { CachedRadarData } from "@/lib/radar/types";
 import {
   applyRefreshFailure,
   applyRefreshSuccess,
+  shouldKeepCurrentSnapshot,
   getDashboardDataState,
   parseCachedRadarData,
   type RadarLoadState,
@@ -542,6 +543,11 @@ export function RadarDashboard({
         return { kind: "aborted" as const };
       }
 
+      const current = latestDataRef.current;
+      if (current && shouldKeepCurrentSnapshot(current, data)) {
+        // Keep both the displayed snapshot and persisted last success intact.
+        return { kind: "success" as const, data: current, fetchedAt };
+      }
       const nextState = applyRefreshSuccess(data, fetchedAt);
       stateRef.current = nextState;
       setState(nextState);
@@ -841,6 +847,11 @@ export function RadarDashboard({
   }, [locale, state.data]);
 
   const viewModel = state.data?.viewModel ?? loadedFallbackViewModel ?? unavailableViewModel;
+  const heatmapTimesMs = state.data?.heatmapTimesMs;
+  const heatmapEventTimes = useMemo(
+    () => heatmapTimesMs?.map((time) => new Date(time).toISOString()) ?? randomResetHeatmapEventTimes,
+    [heatmapTimesMs, randomResetHeatmapEventTimes],
+  );
   const dashboardDataState = getDashboardDataState(state);
   const isDataUnavailable = dashboardDataState === "unavailable";
   const shouldShowDataWarning =
@@ -1340,7 +1351,7 @@ export function RadarDashboard({
         <SponsorSupportPanel locale={locale} />
 
         <RandomResetTimeHeatmap
-          eventTimes={randomResetHeatmapEventTimes}
+          eventTimes={heatmapEventTimes}
           locale={locale}
         />
 

@@ -54,6 +54,27 @@ export function parseCachedRadarData(
   }
 }
 
+export function shouldKeepCurrentSnapshot(
+  current: PublicRadarSnapshot | null,
+  incoming: PublicRadarSnapshot,
+): boolean {
+  if (!current) return false;
+  const generation = (data: PublicRadarSnapshot) =>
+    Date.parse(data.dataHealth.generatedAt || data.checkedAt);
+  const previous = generation(current);
+  const next = generation(incoming);
+  // A cold fallback can be timestamped later than the recovered healthy core.
+  const recovering = (current.dataHealth.stale || current.dataHealth.overall === "degraded") &&
+    !incoming.dataHealth.stale && incoming.dataHealth.overall === "ok";
+  if (next < previous && !recovering) return true;
+
+  const boundary = Date.parse(current.lastRandomResetAt ?? "");
+  const candidate = Date.parse(incoming.lastRandomResetAt ?? "");
+  if (!Number.isFinite(boundary) || candidate >= boundary) return false;
+  // A newer healthy generation can legitimately correct or retract a reset.
+  return !(next > previous) || incoming.dataHealth.stale || incoming.dataHealth.overall !== "ok";
+}
+
 export function applyRefreshSuccess(
   data: PublicRadarSnapshot,
   fetchedAt: string,
