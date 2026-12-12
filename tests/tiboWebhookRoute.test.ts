@@ -3028,3 +3028,69 @@ test("future and loading-form BANKED notices seed and retry with the BANKED cand
     restoreEnvironment(previous);
   }
 });
+
+test("one AI call preserves the audit and recovers direct and secondary reset notices", async () => {
+  const previous = Object.fromEntries(
+    ENV_KEYS.map((key) => [key, process.env[key]]),
+  ) as Partial<Record<(typeof ENV_KEYS)[number], string | undefined>>;
+  const requestBodies: unknown[] = [];
+  process.env.TIBO_WEBHOOK_SECRET = "test-webhook-secret";
+  process.env.SUPABASE_URL = "https://example.supabase.co";
+  process.env.SUPABASE_SERVICE_ROLE_KEY = "test-service-role-key";
+  process.env.GEMINI_CLASSIFICATION_MODE = "primary";
+  process.env.GEMINI_API_KEY = "test-gemini-key";
+  process.env.GEMINI_MODEL = "gemini-3.5-flash-lite";
+  process.env.GEMINI_TRANSLATION_MODE = "off";
+
+  const restoreFetch = installSupabaseWebhookMock(requestBodies);
+  try {
+    const cases = [
+      {
+        text: "Two reasons to celebrate. Reset lands by 8pm PST. Enjoy.",
+        ai: { signalType: "official_notice", confidence: 0.93, temporalDirection: "future", evidenceQuote: "Reset lands by 8pm PST" },
+      },
+      {
+        text: "Reset lands by 8pm PST.",
+        ai: { signalType: "irrelevant", confidence: 0.95, temporalDirection: "unclear", evidenceQuote: null },
+      },
+      {
+        text: "Took a while longer to propagate, but all done. Tomorrow, we reset again. Will just say that it will by by EOD and not a specific time to give a little more flexibility.",
+        ai: { signalType: "reset_executed", confidence: 0.93, temporalDirection: "completed_now", evidenceQuote: "all done" },
+      },
+    ];
+    for (const [index, { text, ai }] of Array.from(cases.entries())) {
+      const tweetId = "213149430457321504" + index;
+      const calls: unknown[] = [];
+      const restoreGemini = installGeminiClassificationMock({ ...ai, reasonJa: "Test classification" }, calls);
+      try {
+        const response = await POST(buildRequest({
+          tweetId, text, tweetUrl: `https://x.com/thsottiaux/status/${tweetId}`,
+          tweetCreatedAt: "2026-12-11T21:00:18.000Z",
+        }));
+        assert.equal(response.status, 200);
+        assert.equal(calls.length, 1);
+        const row = requestBodies.find((body) =>
+          (body as Record<string, unknown>)?.tweet_id === tweetId,
+        ) as Record<string, any>;
+        assert.equal(row.ai_signal_type, ai.signalType);
+        assert.equal(row.ai_confidence, ai.confidence);
+        if (ai.signalType === "reset_executed") {
+          assert.equal(row.signal_type, "reset_executed");
+          assert.equal(row.confidence, 0.93);
+          assert.equal(row.secondary_signal.signalType, "official_notice");
+          assert.equal(row.secondary_signal.evidenceQuote, "Tomorrow, we reset again");
+          assert.equal(row.secondary_signal.temporal.expectedStartAt, "2026-12-12T08:00:00.000Z");
+        } else {
+          assert.equal(row.signal_type, "official_notice");
+          assert.equal(row.confidence, 0.96);
+          assert.equal(row.expected_end_at, "2026-12-12T04:00:00.000Z");
+        }
+      } finally {
+        restoreGemini();
+      }
+    }
+  } finally {
+    restoreFetch();
+    restoreEnvironment(previous);
+  }
+});

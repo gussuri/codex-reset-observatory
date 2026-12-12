@@ -110,3 +110,43 @@ test("does not lift official_notice confidence when AI confidence is below 0.90,
   );
   assert.equal(ruleDisagrees.confidence, 0.94);
 });
+
+const birthday = "Fun fact, 3X usage for GPT-6.3 Astra means that the resets hit 3X harder. Two reasons to celebrate. Reset lands by 8pm PST. Enjoy.";
+const banked = "We shipped some good updates to dots today and the banked reset has been activated and should land in everyones accounts sometime soon!";
+const missed = officialNoticeGeminiResult({
+  signalType: "irrelevant", temporalDirection: "unclear", evidenceQuote: null, confidence: 0.95,
+});
+
+test("clear direct notices survive missing AI, borderline agreement and irrelevant AI", () => {
+  for (const text of [birthday, "Reset by 8pm PST.", "Reset lands at 8pm PST.",
+    "Reset coming soon.", "Tomorrow, we reset again.", "Global reset tomorrow around 4pm PST.", banked]) {
+    const rule = classifyTiboTweet(text);
+    assert.equal(rule.signalType, "official_notice", text);
+    for (const mode of ["primary", "hybrid"]) {
+      const agreed = selectTiboClassification(mode, rule, officialNoticeGeminiResult({ confidence: 0.93 }));
+      assert.equal(agreed.confidence, 0.96, text);
+      const rescued = selectTiboClassification(mode, rule, missed);
+      assert.equal(rescued.signalType, "official_notice", text);
+      assert.equal(rescued.classificationSource, "rule", text);
+    }
+  }
+});
+
+test("do not rescue speculative, personal, technical or contextual posts", () => {
+  for (const text of ["My reset lands by 8pm PST.", "Server reset by 8pm PST.",
+    "Reset lands by 8pm PST?", "Reset lands by 8pm PST if we finish.",
+    "My reset at 8pm PST.", "Reset lands by 8pm PST. Actually no.",
+    "No reset by 8pm PST.", "Yesterday the reset landed by 8pm PST.",
+    "Reset lands by 8pm PST. Just kidding.", "Tomorrow, we reset again?"]) {
+    assert.equal(classifyTiboTweet(text).signalType, "irrelevant", text);
+  }
+  for (const metadata of [{ isReply: true }, { isQuote: true }]) {
+    assert.equal(selectTiboClassification("primary", classifyTiboTweet(birthday, "", metadata), missed).signalType, "irrelevant");
+  }
+  for (const overrides of [
+    { temporalDirection: "historical" }, { contextualResetAssessment: "negated" },
+    { resetMeaning: { method: "personal", scope: "single_account", methodEvidence: null, scopeEvidence: null } },
+  ] satisfies Partial<GeminiClassificationOutput>[]) {
+    assert.equal(selectTiboClassification("primary", classifyTiboTweet(birthday), { ...missed, ...overrides }).signalType, "irrelevant");
+  }
+});

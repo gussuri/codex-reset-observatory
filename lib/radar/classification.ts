@@ -17,6 +17,7 @@ export type ClassificationResult = {
   reason: string;
   isReply: boolean;
   isQuote: boolean;
+  directNoticeEvidence?: string;
 };
 
 export type TiboReplyClassificationMetadata = {
@@ -404,6 +405,24 @@ export function getTiboClassificationSafetyDecision(
   };
 }
 
+// Require a whole author sentence. A clock alone, an embedded question or a
+// reference to someone else's reset is insufficient to override an AI miss.
+const NOTICE_CLOCK = String.raw`(?:(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:am|pm)|(?:[01]?\d|2[0-3]):[0-5]\d)(?:\s+(?:PST|PDT|PT|UTC|GMT|EST|EDT|ET|JST))?`;
+const DIRECT_NOTICE_SENTENCE = new RegExp(
+  String.raw`(?:^|[.!]\s+)((?:(?:global|full)\s+)?reset\s+(?:(?:lands?\s+)?(?:by|at|tomorrow\s+(?:around|at|by))\s+${NOTICE_CLOCK}|coming\s+soon|tomorrow|tonight)|tomorrow,?\s+we\s+reset\s+again)(?=[.!](?:\s|$)|$)`,
+  "i",
+);
+const UNSAFE_NOTICE_CONTEXT = /\b(?:if|unless|maybe|perhaps|might|could|hypothetical|kidding|joking|cancelled|canceled|yesterday|previously|personal|weekly|daily|password|server|cache|database|example|testing|actually no|never mind|scratch that|not happening)\b|\b(?:my|your|his|her)\s+(?:own\s+)?(?:reset|limits?|quota|account)\b/i;
+
+export function getDirectResetNoticeEvidence(text: string): string | undefined {
+  if (UNSAFE_NOTICE_CONTEXT.test(text)) return undefined;
+  const quote = DIRECT_NOTICE_SENTENCE.exec(text.trim())?.[1];
+  if (!quote || getTiboClassificationSafetyDecision(quote, "official_notice").signalType !== "official_notice") {
+    return undefined;
+  }
+  return quote;
+}
+
 function applyRuleSafetyDecision(text: string, result: ClassificationResult): ClassificationResult {
   const decision = getTiboClassificationSafetyDecision(text, result.signalType);
   if (decision.signalType === result.signalType && !decision.reasonJa) return result;
@@ -472,6 +491,9 @@ export function classifyTiboTweet(
       signalType: "official_notice",
       confidence: 0.96,
       reason: "Matched explicit broad BANKED account distribution announcement.",
+      ...(!isReply && !isQuote && !UNSAFE_NOTICE_CONTEXT.test(text) &&
+        /\bbanked reset has been activated and should land in everyone['’]?s accounts\b/i.test(text)
+        ? { directNoticeEvidence: text } : {}),
       isReply,
       isQuote,
     });
@@ -543,6 +565,18 @@ export function classifyTiboTweet(
     }
   }
 
+  const directNoticeEvidence = !isReply && !isQuote && getDirectResetNoticeEvidence(text);
+  if (directNoticeEvidence && !hasCurrentResetExecution(text) && !/\ball done\b/i.test(text)) {
+    return applyRuleSafetyDecision(text, {
+      signalType: "official_notice",
+      confidence: 0.96,
+      reason: "Matched an explicit standalone reset announcement.",
+      directNoticeEvidence,
+      isReply,
+      isQuote,
+    });
+  }
+
   // 3. 今後の実施予告 (official_notice)
   const noticePatterns = [
     "reset in ",
@@ -559,6 +593,7 @@ export function classifyTiboTweet(
 
   for (const pattern of noticePatterns) {
     if (normalized.includes(pattern)) {
+      if (/\b(?:my|your|his|her|personal|weekly|daily)\s+reset\s+(?:at|in|tomorrow|tonight|within)\b/i.test(text)) continue;
       return applyRuleSafetyDecision(text, {
         signalType: "official_notice",
         confidence: 0.96,

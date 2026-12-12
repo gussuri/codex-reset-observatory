@@ -132,6 +132,25 @@ export function selectTiboClassification(
 
   if (mode === "primary" || mode === "hybrid") {
     if (isValidGeminiClassification(aiResult)) {
+      // A successful AI call can still miss a literal announcement. Keep its
+      // audit intact and attribute the selected notice to the deterministic rule.
+      if (ruleResult.signalType === "official_notice" && ruleResult.directNoticeEvidence &&
+        !ruleResult.isReply && !ruleResult.isQuote &&
+        aiResult.signalType === "irrelevant" &&
+        (!aiResult.rawAudit || aiResult.rawAudit.signalType === "irrelevant") &&
+        aiResult.temporalDirection !== "historical" && aiResult.temporalDirection !== "completed_now" &&
+        aiResult.contextualResetAssessment !== "negated" &&
+        aiResult.contextualResetAssessment !== "same_personal_reset" &&
+        aiResult.resetMeaning?.method !== "personal" &&
+        aiResult.resetMeaning?.method !== "regular_scheduled" &&
+        aiResult.resetMeaning?.scope !== "single_account") {
+        return {
+          signalType: ruleResult.signalType,
+          confidence: ruleResult.confidence,
+          reason: ruleResult.reason,
+          classificationSource: "rule",
+        };
+      }
       if (aiResult.signalType === "official_notice" &&
         aiResult.temporalDirection === "unclear" &&
         aiResult.noticeTimingStatus !== "unknown") {

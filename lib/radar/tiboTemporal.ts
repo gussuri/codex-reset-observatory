@@ -312,6 +312,9 @@ function getSourceSegments(sourceText: string): SourceSegment[] {
   let start = 0;
   for (const boundary of Array.from(sourceText.matchAll(SOURCE_SEGMENT_BREAK_PATTERN))) {
     const boundaryIndex = boundary.index ?? start;
+    // In "Tomorrow, we reset again" the comma joins the date to its reset cue.
+    if (boundary[0] === "," && /^\s*tomorrow$/i.test(sourceText.slice(start, boundaryIndex)) &&
+      /^\s*we reset again\b/i.test(sourceText.slice(boundaryIndex + 1))) continue;
     const segment = sourceText.slice(start, boundaryIndex).trim();
     if (segment) {
       const segmentStart = start + sourceText.slice(start, boundaryIndex).indexOf(segment);

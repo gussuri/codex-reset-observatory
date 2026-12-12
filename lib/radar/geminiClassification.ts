@@ -1,6 +1,7 @@
 import https from "node:https";
 import {
   hasCurrentResetExecution,
+  getDirectResetNoticeEvidence,
   hasExplicitNonUsageResetObject,
   getTiboClassificationSafetyDecision,
   type ClassificationSignalType,
@@ -1013,7 +1014,7 @@ function buildRecoveredFutureSignal(
 export function applyTiboClassificationSafetyGuard(
   text: string,
   result: GeminiClassificationOutput,
-  options: { futureSignalProvided?: boolean } = {},
+  options: { futureSignalProvided?: boolean; isReply?: boolean; isQuote?: boolean } = {},
 ): GeminiClassificationOutput {
   if (result.status !== "success" || !result.signalType) return result;
 
@@ -1032,9 +1033,29 @@ export function applyTiboClassificationSafetyGuard(
     result.futureSignal !== undefined && result.futureSignal !== null
   );
 
-  let futureSignal = groundedCompletedReset
+  let futureSignal: GeminiFutureSignalOutput | null = groundedCompletedReset
     ? parseFutureSignalAssessment(result.futureSignal, text, result.evidenceQuote)
     : null;
+  // Recover only a separate author sentence after the completion evidence.
+  // Keep an explicit AI "none" and any existing assessment intact.
+  if (!futureSignalProvided && !options.isReply && !options.isQuote &&
+    decision.signalType === "reset_executed" && result.temporalDirection === "completed_now" &&
+    result.evidenceQuote && text.includes(result.evidenceQuote) &&
+    (groundedCompletedReset || /^all done$/i.test(result.evidenceQuote.trim())) &&
+    result.contextualResetAssessment !== "negated" && result.contextualResetAssessment !== "same_personal_reset" &&
+    result.resetMeaning?.method !== "personal" && result.resetMeaning?.method !== "regular_scheduled" &&
+    result.resetMeaning?.scope !== "single_account") {
+    const quote = getDirectResetNoticeEvidence(text);
+    if (quote && text.indexOf(quote) >= text.indexOf(result.evidenceQuote) + result.evidenceQuote.length) {
+      futureSignal = {
+        signalType: "official_notice",
+        confidence: 0.96,
+        evidenceQuote: quote,
+        reasonJa: "完了報告に続く独立した予告文をルールで確認しました。",
+        temporalDirection: "future",
+      };
+    }
+  }
   const mixedTimelineRecovery = !futureSignalProvided
     ? findMixedTimelineRecovery(text, result)
     : null;
@@ -1324,7 +1345,11 @@ function buildValidatedClassificationOutput(
   const guardedResult = applyTiboClassificationSafetyGuard(
     input.text,
     rawResult,
-    { futureSignalProvided: parsed.futureSignal !== undefined && parsed.futureSignal !== null },
+    {
+      futureSignalProvided: parsed.futureSignal !== undefined && parsed.futureSignal !== null,
+      isReply: input.isReply,
+      isQuote: input.isQuote,
+    },
   );
   return {
     ...guardedResult,
