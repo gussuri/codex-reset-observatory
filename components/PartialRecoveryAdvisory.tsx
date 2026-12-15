@@ -9,17 +9,17 @@ const END_AT = START_AT + 7 * 24 * 60 * 60 * 1000;
 const COPY = {
   ja: {
     title: "一部アカウントで利用枠の回復報告",
-    body: "12月15日、一部のCodexユーザーから利用枠が回復したとの報告がありました。対象や理由は公式発表されておらず、全体リセットは確認されていません。ChatGPTとCodexの利用枠統合との関係も未確認です。",
+    body: "最近、一部のCodexユーザーから利用枠が回復したとの報告がありました。対象や理由は公式発表されておらず、全体リセットは確認されていません。ChatGPTとCodexの利用枠統合との関係も未確認です。",
     source: "利用者の報告（Reddit）",
   },
   en: {
     title: "Usage recovery reported on some accounts",
-    body: "On December 15, some Codex users reported that their usage allowance had refreshed. OpenAI has not announced the scope or cause, and a global reset has not been confirmed. A connection to the rollout of shared ChatGPT and Codex limits is unconfirmed.",
+    body: "Recently, some Codex users reported that their usage allowance had refreshed. OpenAI has not announced the scope or cause, and a global reset has not been confirmed. A connection to the rollout of shared ChatGPT and Codex limits is unconfirmed.",
     source: "User reports (Reddit)",
   },
   zh: {
     title: "部分账户报告用量额度恢复",
-    body: "12月15日，部分 Codex 用户报告用量额度恢复。官方尚未公布适用范围或原因，也未确认全量重置。此事是否与 ChatGPT 和 Codex 用量额度合并有关，仍未确认。",
+    body: "最近，部分 Codex 用户报告用量额度恢复。官方尚未公布适用范围或原因，也未确认全量重置。此事是否与 ChatGPT 和 Codex 用量额度合并有关，仍未确认。",
     source: "用户报告（Reddit）",
   },
 } satisfies Record<Locale, { title: string; body: string; source: string }>;
