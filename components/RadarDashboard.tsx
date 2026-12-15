@@ -64,6 +64,7 @@ import { SponsorLink } from "./SponsorLink";
 import { SponsorSupportPanel } from "./SponsorSupportPanel";
 import { TrackedLocaleLink } from "./TrackedLocaleLink";
 import { LocalizedDateTime } from "@/components/LocalizedDateTime";
+import { PartialRecoveryAdvisory } from "@/components/PartialRecoveryAdvisory";
 import { ProbabilityMetrics } from "@/components/ProbabilityMetrics";
 import { RandomResetTimeHeatmap } from "@/components/RandomResetTimeHeatmap";
 import { ResetHistoryDetails } from "@/components/ResetHistoryDetails";
@@ -463,11 +464,13 @@ function ObservationStatusItem({
 export function RadarDashboard({
   initialData,
   initialFetchedAt,
+  advisoryRenderedAt,
   randomResetHeatmapEventTimes = [],
   locale = "ja",
 }: {
   initialData?: PublicRadarSnapshot | null;
   initialFetchedAt?: string | null;
+  advisoryRenderedAt?: string;
   randomResetHeatmapEventTimes?: string[];
   locale?: Locale;
 }) {
@@ -1235,6 +1238,8 @@ export function RadarDashboard({
         </section>
 
         {shouldRenderRelatedTibo ? tiboActivityCard : null}
+
+        <PartialRecoveryAdvisory locale={locale} snapshotAt={advisoryRenderedAt} />
 
         <section className="rounded-lg border border-slate-200 bg-white/90 p-3 sm:p-5 shadow-sm">
           <div className="flex items-center justify-between gap-3">

@@ -58,6 +58,7 @@ export default async function Home() {
       initialData={pageData.initialData}
       initialFetchedAt={pageData.initialData.checkedAt}
       randomResetHeatmapEventTimes={pageData.randomResetHeatmapEventTimes}
+      advisoryRenderedAt={new Date().toISOString()}
       locale="ja"
     />
   );

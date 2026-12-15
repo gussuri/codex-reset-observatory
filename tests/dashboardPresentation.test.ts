@@ -3196,3 +3196,24 @@ test("curated Tibo post translation overrides low-quality machine translation st
   );
 });
 
+
+test("home shows the temporary partial-recovery note above history only during its display window", () => {
+  const render = (initialFetchedAt: string, locale: Locale = "ja") =>
+    renderToStaticMarkup(React.createElement(RadarDashboard, {
+      initialData: null,
+      initialFetchedAt: "2026-12-14T23:00:00.000Z",
+      advisoryRenderedAt: initialFetchedAt,
+      locale,
+    }));
+  const live = render("2026-12-15T10:25:00.000Z");
+  const heading = "一部アカウントで利用枠の回復報告";
+  assert.ok(live.indexOf(heading) >= 0);
+  assert.ok(live.indexOf(heading) < live.indexOf("直近のリセット履歴"));
+  assert.match(live, /全体リセットは確認されていません/);
+  assert.match(render("2026-12-15T10:25:00.000Z", "en"), /Usage recovery reported on some accounts/);
+  assert.match(render("2026-12-15T10:25:00.000Z", "zh"), /部分账户报告用量额度恢复/);
+  assert.doesNotMatch(render("2026-12-15T10:24:59.999Z"), new RegExp(heading));
+  assert.match(render("2026-12-22T10:24:59.999Z"), new RegExp(heading));
+  assert.doesNotMatch(render("2026-12-22T10:25:00.000Z"), new RegExp(heading));
+});
+
