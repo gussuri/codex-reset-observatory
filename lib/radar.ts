@@ -2,6 +2,7 @@ import {
   LOCAL_OBSERVATION_SIGNALS,
   type LocalObservationSignal,
 } from "@/data/observationSignals";
+import { getPartialRecoveryHistoryItem } from "@/data/partialRecoveryHistory";
 import {
   EXPECTATION_THRESHOLDS,
   LOCAL_PROBABILITY_WEIGHTS,
@@ -1564,7 +1565,9 @@ function getRecentHistory(
       return true;
     });
 
-  const result = items
+  const partialRecovery = getPartialRecoveryHistoryItem(locale, nowTime);
+  const result: RadarViewModel["recentHistory"] = items
+    .filter((item) => !partialRecovery || (item.id ?? item.guid) !== partialRecovery.key)
     .map((item, rawIndex) => {
       const isRegular = isRegularHistoryItem(item);
       const isWeeklyReference = isWeeklyRegularReference(item);
@@ -1652,12 +1655,9 @@ function getRecentHistory(
               locale,
             ) ?? (item.summary ? resolveLocalizedText(item.summary, locale) : null),
       };
-    })
-    .sort((a, b) => {
-      const aTime = getHistorySortTime(a);
-      const bTime = getHistorySortTime(b);
-      return bTime - aTime;
     });
+  if (partialRecovery) result.push(partialRecovery);
+  result.sort((a, b) => getHistorySortTime(b) - getHistorySortTime(a));
 
   const regularCycleLabel = translateDynamic("定期リセット", locale);
   const bankedMethodLabel = translateDynamic("任意リセット権配布", locale);
