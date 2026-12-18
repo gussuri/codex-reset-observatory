@@ -3205,13 +3205,17 @@ test("home shows the temporary partial-recovery note above history only during i
       advisoryRenderedAt: initialFetchedAt,
       locale,
     }));
-  const live = render("2026-12-15T10:25:00.000Z");
-  const heading = "一部アカウントで利用枠の回復報告";
+  const afterObservation = "2026-12-17T22:18:00.000Z";
+  const live = render(afterObservation);
+  const heading = "一部アカウントで週間利用枠がリセット";
   assert.ok(live.indexOf(heading) >= 0);
   assert.ok(live.indexOf(heading) < live.indexOf("直近のリセット履歴"));
-  assert.match(live, /全体リセットは確認されていません/);
-  assert.match(render("2026-12-15T10:25:00.000Z", "en"), /Usage recovery reported on some accounts/);
-  assert.match(render("2026-12-15T10:25:00.000Z", "zh"), /部分账户报告用量额度恢复/);
+  assert.match(live, /当サイトでも12月18日 07:17（日本時間）に週間利用枠のリセットを観測しました/);
+  assert.match(live, /全ユーザーを対象としたリセットは確認されていません/);
+  assert.match(live, /利用者の報告（Reddit）/);
+  assert.match(render(afterObservation, "en"), /We also observed a weekly limit reset on December 18 at 07:17 JST/);
+  assert.match(render(afterObservation, "zh"), /本站也于 12 月 18 日 07:17（日本时间）观测到每周用量额度重置/);
+  assert.match(render("2026-12-15T10:25:00.000Z"), new RegExp(heading));
   assert.doesNotMatch(render("2026-12-15T10:24:59.999Z"), new RegExp(heading));
   assert.match(render("2026-12-22T10:24:59.999Z"), new RegExp(heading));
   assert.doesNotMatch(render("2026-12-22T10:25:00.000Z"), new RegExp(heading));
