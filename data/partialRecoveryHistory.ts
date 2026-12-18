@@ -1,7 +1,7 @@
 import { translateDynamic } from "@/lib/radar/i18n";
 import type { Locale, RadarViewModel } from "@/lib/radar/types";
 
-const observedAt = "2026-12-17T22:17:14.257Z";
+const eventKey = "usage-reset-49f7b6a3-d91d-4cf7-9138-f0c77fd74f02";
 const title = {
   ja: "ChatGPT・Codex使用量統合リセット",
   en: "ChatGPT and Codex shared usage reset",
@@ -13,38 +13,21 @@ const note = {
   zh: "本站观测到一次每周用量额度重置，可能与 ChatGPT 和 Codex 合并计算用量有关。此前已有用户报告在用量合并时发生了重置，这一变化可能正按账号分批生效。所列时间为本站观测到重置的时间。",
 };
 
-// A partial observation has no confirmed reason and must not anchor either forecast.
-export function getPartialRecoveryHistoryItem(
+// Keep the observed scope and approved copy without creating a second event
+// or overriding the monitor's timing, eligibility or execution status.
+export function applyPartialRecoveryCopy(
+  item: RadarViewModel["recentHistory"][number],
   locale: Locale,
-  nowTime: number,
-): RadarViewModel["recentHistory"][number] | null {
-  if (nowTime < Date.parse(observedAt)) return null;
+) {
+  if (item.key !== eventKey || item.recordKind !== "confirmed_global" || !item.details) return item;
   const scope = translateDynamic("一部ユーザー", locale);
   return {
-    key: "usage-reset-49f7b6a3-d91d-4cf7-9138-f0c77fd74f02",
-    recordKind: "reference",
+    ...item,
     title: title[locale],
     resetType: "",
     resetTypes: [],
-    status: translateDynamic("リセット実施", locale),
-    details: {
-      cycleType: translateDynamic("ランダムリセット", locale),
-      reasonType: "",
-      resetMethod: translateDynamic("強制リセット", locale),
-      scope,
-      noticeToExecution: "",
-      note: note[locale],
-    },
-    date: observedAt,
-    resetAt: observedAt,
-    executionTimePrecision: "approximate",
-    signalAt: null,
-    signalLabel: "",
-    resetLabel: translateDynamic("実施", locale),
+    details: { ...item.details, reasonType: "", scope, note: note[locale] },
     scope,
-    windowLength: "",
-    source: null,
-    sourceKind: "none",
     summary: note[locale],
   };
 }
