@@ -9,17 +9,17 @@ const END_AT = START_AT + 7 * 24 * 60 * 60 * 1000;
 const COPY = {
   ja: {
     title: "一部アカウントで週間利用枠がリセット",
-    body: "一部のCodexユーザーから利用枠が回復したとの報告があり、当サイトでも12月18日 07:17（日本時間）に週間利用枠のリセットを観測しました。ChatGPTとCodexの利用枠統合に伴い、アカウントごとに順次リセットされている可能性があります。全ユーザーを対象としたリセットは確認されていません。",
+    body: "一部のCodexユーザーから利用枠が回復したとの報告があり、当サイトでも12月17日 22:17 UTCに週間利用枠のリセットを観測しました。ChatGPTとCodexの利用枠統合に伴い、アカウントごとに順次リセットされている可能性があります。全ユーザーを対象としたリセットは確認されていません。",
     source: "利用者の報告（Reddit）",
   },
   en: {
     title: "Weekly limits reset for some accounts",
-    body: "Some Codex users reported that their usage allowance had refreshed. We also observed a weekly limit reset on December 18 at 07:17 JST. Resets may be happening account by account as ChatGPT and Codex move to shared usage limits. We have not confirmed a reset for all users.",
+    body: "Some Codex users reported that their usage allowance had refreshed. We also observed a weekly limit reset on December 17 at 22:17 UTC. Resets may be happening account by account as ChatGPT and Codex move to shared usage limits. We have not confirmed a reset for all users.",
     source: "User reports (Reddit)",
   },
   zh: {
     title: "部分账户的每周用量额度已重置",
-    body: "部分 Codex 用户报告用量额度已恢复。本站也于 12 月 18 日 07:17（日本时间）观测到每周用量额度重置。随着 ChatGPT 和 Codex 合并计算用量，重置可能正按账户分批进行。目前尚未确认所有用户的额度都已重置。",
+    body: "部分 Codex 用户报告用量额度已恢复。本站也于 12 月 17 日 22:17 UTC观测到每周用量额度重置。随着 ChatGPT 和 Codex 合并计算用量，重置可能正按账户分批进行。目前尚未确认所有用户的额度都已重置。",
     source: "用户报告（Reddit）",
   },
 } satisfies Record<Locale, { title: string; body: string; source: string }>;
