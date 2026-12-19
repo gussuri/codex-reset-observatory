@@ -154,6 +154,23 @@ function isFixedAfterUsageTransition(
     current.usedPercent - previousRolling.usedPercent >= SCHEDULE_USAGE_INCREASE_PP;
 }
 
+/** The first non-zero poll can already show a timer anchored between polls. */
+function isFirstUseBetweenPolls(first: CodexUsageSnapshot, current: CodexUsageSnapshot) {
+  const firstAt = Date.parse(first.observedAt);
+  const currentAt = Date.parse(current.observedAt);
+  const elapsed = currentAt - firstAt;
+  const anchorAt = current.resetsAt * 1000 - first.windowDurationMins * 60_000;
+  return first.usedPercent === 0 &&
+    current.usedPercent >= SCHEDULE_USAGE_INCREASE_PP &&
+    current.usedPercent <= 5 &&
+    isRollingWeeklyScheduleMatch(first, first) &&
+    elapsed >= MIN_SCHEDULE_DISAMBIGUATION_MS &&
+    elapsed <= MONITOR_RECOVERY_CANDIDATE_TTL_MS &&
+    current.resetsAt - first.resetsAt > RESET_AT_JITTER_TOLERANCE_SEC &&
+    anchorAt > firstAt &&
+    currentAt - anchorAt > RESET_AT_JITTER_TOLERANCE_MS;
+}
+
 function isShortFreezeAmbiguousObservation(
   previousRolling: CodexUsageSnapshot,
   current: CodexUsageSnapshot,
@@ -192,6 +209,16 @@ export function advanceMonitorRecoverySchedule(
     if (rollingMatch && current.resetsAt > first.resetsAt) {
       return { schedule: { scheduleMode: "rolling", lastRollingObservation: current }, confirmationEligible: true };
     }
+    if (isFirstUseBetweenPolls(first, current)) {
+      return {
+        schedule: {
+          scheduleMode: "fixed_after_usage",
+          lastRollingObservation: first,
+          scheduleFreezeObservation: current,
+        },
+        confirmationEligible: false,
+      };
+    }
     return null;
   }
 
@@ -226,6 +253,8 @@ export function advanceMonitorRecoverySchedule(
   }
 
   const freeze = candidate.scheduleFreezeObservation;
+  const firstPollAnchor =
+    candidate.lastRollingObservation && sameSnapshot(first, candidate.lastRollingObservation);
   return freeze && isFixedScheduleMatch(freeze, current)
     ? {
         schedule: {
@@ -233,7 +262,8 @@ export function advanceMonitorRecoverySchedule(
           lastRollingObservation: candidate.lastRollingObservation,
           scheduleFreezeObservation: freeze,
         },
-        confirmationEligible: true,
+        confirmationEligible: !firstPollAnchor ||
+          Date.parse(current.observedAt) - Date.parse(freeze.observedAt) >= MIN_SCHEDULE_DISAMBIGUATION_MS,
       }
     : null;
 }
@@ -381,18 +411,22 @@ function normalizeCandidate(value: unknown, nowMs: number, schemaVersion: number
         baseline.usedPercent - lastRollingObservation.usedPercent < 1
       ) return { candidate: null, discardedReason: "inconsistent" };
     } else if (scheduleMode === "fixed_after_usage") {
+      const firstPollAnchor = lastRollingObservation && sameSnapshot(firstEvidence, lastRollingObservation);
       if (
-        observationCount < 3 ||
+        observationCount < (firstPollAnchor ? 2 : 3) ||
         !lastRollingObservation ||
         !scheduleFreezeObservation ||
-        Date.parse(lastRollingObservation.observedAt) <= firstAt ||
+        Date.parse(lastRollingObservation.observedAt) < firstAt ||
+        (!firstPollAnchor && Date.parse(lastRollingObservation.observedAt) === firstAt) ||
         Date.parse(scheduleFreezeObservation.observedAt) <= Date.parse(lastRollingObservation.observedAt) ||
         Date.parse(scheduleFreezeObservation.observedAt) > lastAt ||
         Date.parse(lastRollingObservation.observedAt) - firstAt > MONITOR_RECOVERY_CANDIDATE_TTL_MS ||
         Date.parse(scheduleFreezeObservation.observedAt) - Date.parse(lastRollingObservation.observedAt) > MONITOR_RECOVERY_CANDIDATE_TTL_MS ||
         lastAt - Date.parse(scheduleFreezeObservation.observedAt) > MONITOR_RECOVERY_CANDIDATE_TTL_MS ||
         !isRollingWeeklyScheduleMatch(firstEvidence, lastRollingObservation) ||
-        !isFixedAfterUsageTransition(lastRollingObservation, scheduleFreezeObservation) ||
+        !(firstPollAnchor
+          ? isFirstUseBetweenPolls(firstEvidence, scheduleFreezeObservation)
+          : isFixedAfterUsageTransition(lastRollingObservation, scheduleFreezeObservation)) ||
         !isFixedScheduleMatch(scheduleFreezeObservation, lastObservation) ||
         lastRollingObservation.resetsAt - baseline.resetsAt < RESET_AT_MEANINGFUL_FORWARD_SEC - RESET_AT_JITTER_TOLERANCE_SEC ||
         scheduleFreezeObservation.resetsAt - baseline.resetsAt < RESET_AT_MEANINGFUL_FORWARD_SEC - RESET_AT_JITTER_TOLERANCE_SEC ||

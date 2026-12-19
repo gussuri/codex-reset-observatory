@@ -194,6 +194,14 @@ Observations arrive via three distinct triggers:
      the candidate is cleared, and baseline rebases to the latest snapshot. Zero webhooks
      are sent for the false alarm.
 
+The first non-zero poll can also already show an anchored timer. If the first
+evidence was at 0% and near one week, the next reading rose to 1–5%, and its new
+timer implies an anchor strictly between the two polls (outside the ordinary
+30-second jitter), the monitor keeps that candidate without confirming it.
+It then waits at least 60 seconds after that anchor observation for an
+independent poll with the same timer. Old-date reversions, arbitrary shifts,
+and short-lived drops still do not confirm a reset.
+
 ### Reset schedule states
 
 The monitor compares a pending candidate with one of four schedule states. The
@@ -216,7 +224,7 @@ The monitor compares a pending candidate with one of four schedule states. The
   appears stationary inside a sub-30-second interval, even a scheduled poll
   waits for more evidence unless that interval independently shows positive
   rolling movement.
-- **Fixed after usage:** This transition is accepted only after rolling was
+- **Fixed after usage:** In the established rolling case, this transition is accepted only after rolling was
   established, the fixed timestamp is more than 30 seconds after the last
   rolling observation, usage increased by at least 1 percentage point, and the
   new timestamp is within ±30 seconds of the last rolling value. The transition

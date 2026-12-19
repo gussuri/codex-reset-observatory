@@ -1831,3 +1831,27 @@ test("rolling recovery rejects wrong window offsets, arbitrary shifts, backward 
   assert.equal(evaluateMonitorRecoveryCandidate(fractionalUsage, rolling.state, rolling.firstAt + 240_000).cancellationReason, "reset_at_reverted",
     "sub-1pp usage movement cannot establish the rolling-to-fixed-after-usage transition");
 });
+
+test("keeps the first reset observation when the weekly timer anchors between its first two polls", () => {
+  const before = snapshot({ observedAt: "2026-12-19T21:57:26.224Z", usedPercent: 54, resetsAt: 1798215051 });
+  const first = snapshot({ observedAt: "2026-12-19T21:59:26.170Z", usedPercent: 0, resetsAt: 1798322365 });
+  const anchored = snapshot({ observedAt: "2026-12-19T22:01:26.471Z", usedPercent: 1, resetsAt: 1798322423 });
+  const stable = snapshot({ ...anchored, observedAt: "2026-12-19T22:03:26.202Z", usedPercent: 2 });
+  const time = (item: typeof before) => Date.parse(item.observedAt);
+  let state = updateMonitorSnapshotState({} as Parameters<typeof updateMonitorSnapshotState>[0], before, true, time(before), { nowMs: time(before), trigger: "poll" });
+  state = updateMonitorSnapshotState(state, first, false, time(first), { nowMs: time(first), trigger: "poll" });
+  const firstPair = evaluateMonitorRecoveryCandidate(anchored, state, time(anchored), "poll");
+  assert.equal(firstPair.status, "pending_unconfirmed");
+  assert.equal(firstPair.nextPendingRecoveryCandidate?.scheduleMode, "fixed_after_usage");
+  for (const invalid of [
+    { ...anchored, usedPercent: 0 },
+    { ...anchored, resetsAt: before.resetsAt },
+    { ...anchored, resetsAt: anchored.resetsAt + 3_600 },
+  ]) {
+    assert.equal(evaluateMonitorRecoveryCandidate(invalid, state, time(invalid), "poll").cancellationReason, "reset_at_reverted");
+  }
+  state = updateMonitorSnapshotState(state, anchored, false, time(anchored), { nowMs: time(anchored), trigger: "poll" });
+  assert.equal(getMonitorSnapshotPostReason(stable, state, time(stable), "notification"), null);
+  assert.equal(getMonitorSnapshotPostReason(stable, state, time(stable), "poll"), "recovery_candidate");
+  assert.equal(getMonitorPostSnapshot(stable, state, "recovery_candidate", time(stable)).observedAt, first.observedAt);
+});

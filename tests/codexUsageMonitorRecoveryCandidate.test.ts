@@ -753,3 +753,33 @@ test("a cancelled candidate is retained until its replacement event is durable",
     rmSync(localAppData, { recursive: true, force: true });
   }
 });
+
+test("schema-v2 restores a first-use anchor and rejects a future fabricated anchor", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "codex-recovery-candidate-first-use-"));
+  const file = path.join(dir, "pending-recovery-candidate.json");
+  const store = createMonitorRecoveryCandidateStore(file);
+  try {
+    const known = rollingFreezeCandidate();
+    const first = known.firstEvidenceSnapshot;
+    const anchor = snapshot({
+      ...first,
+      observedAt: new Date(known.candidateStartedAtMs + 120_000).toISOString(),
+      usedPercent: 1,
+      resetsAt: first.resetsAt + 58,
+    });
+    const pending: PendingRecoveryCandidateRecord = { ...known,
+      lastObservation: anchor, observationCount: 2,
+      lastRollingObservation: first, scheduleFreezeObservation: anchor,
+    };
+    const savedAt = known.candidateStartedAtMs + 120_000;
+    store.save(pending, savedAt);
+    assert.deepEqual(store.load(savedAt + 10_000), { candidate: pending });
+    const persisted = JSON.parse(readFileSync(file, "utf8"));
+    persisted.candidate.scheduleFreezeObservation.resetsAt = first.resetsAt + 180;
+    persisted.candidate.lastObservation.resetsAt = first.resetsAt + 180;
+    writeFileSync(file, JSON.stringify(persisted), "utf8");
+    assert.deepEqual(store.load(savedAt + 10_000), {candidate: null, discardedReason: "inconsistent"});
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
