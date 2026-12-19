@@ -4,16 +4,17 @@ import {
   readCodexRecoveryObservationById,
   readResetExecutionEstimateByEventKey,
   readResetExecutionEstimateByRecoveryObservationId,
+  readResetExecutionEstimateByOfficialNoticeId,
 } from "../codexUsageRecoveryStore";
 import { fetchMonitorResetCopySourceRows, buildMonitorConfirmedResetCopyContext } from "./monitorResetCopyLifecycle";
 import { ensureResetDisplayNameForEvent } from "./resetDisplayNameStore";
 import { ensureResetEventMetadataForEvent } from "./resetEventMetadataStore";
 import { RANDOM_RESET_NAME_MODEL } from "./randomResetNaming";
 
-export type MonitorResetCopyIdentity = { recoveryObservationId: string } | {
-  canonicalEventKey: string;
-  completionQuoteTweetId?: string;
-};
+export type MonitorResetCopyIdentity =
+  | { recoveryObservationId: string }
+  | { canonicalEventKey: string }
+  | { completionNoticeTweetId: string };
 
 export type MonitorResetCopyGenerationOutcome = {
   status: "generated" | "deferred";
@@ -36,7 +37,9 @@ export async function generateMonitorResetCopyFromPersistedEvent(
 ): Promise<MonitorResetCopyGenerationOutcome> {
   const estimateResult = "recoveryObservationId" in identity
     ? await readResetExecutionEstimateByRecoveryObservationId(client, identity.recoveryObservationId)
-    : await readResetExecutionEstimateByEventKey(client, identity.canonicalEventKey);
+    : "completionNoticeTweetId" in identity
+      ? await readResetExecutionEstimateByOfficialNoticeId(client, identity.completionNoticeTweetId)
+      : await readResetExecutionEstimateByEventKey(client, identity.canonicalEventKey);
   if (estimateResult.error) return { status: "deferred", reason: "estimate_lookup_failed" };
 
   const estimate = estimateResult.estimate;
@@ -46,7 +49,8 @@ export async function generateMonitorResetCopyFromPersistedEvent(
     !eventKey ||
     eventKey === "usage-reset-pending" ||
     !estimate.recoveryObservationId ||
-    ("canonicalEventKey" in identity && eventKey !== identity.canonicalEventKey.trim())
+    ("canonicalEventKey" in identity && eventKey !== identity.canonicalEventKey.trim()) ||
+    ("completionNoticeTweetId" in identity && estimate.officialNoticeTweetId !== identity.completionNoticeTweetId)
   ) {
     return { status: "deferred", reason: "persisted_estimate_unavailable" };
   }
@@ -56,13 +60,14 @@ export async function generateMonitorResetCopyFromPersistedEvent(
     return { status: "deferred", reason: "persisted_recovery_unavailable", eventKey };
   }
 
-  const quoteId = "canonicalEventKey" in identity ? identity.completionQuoteTweetId : undefined;
-  if (quoteId && !/^\d{1,30}$/.test(quoteId)) return { status: "deferred", reason: "invalid_quote_identity", eventKey };
+  const noticeId = estimate.officialNoticeTweetId;
   const sourceResult = await fetchMonitorResetCopySourceRows(client, [
-    ...(quoteId ? [quoteId] : []),
     ...estimate.tiboSourceTweetIds,
-    ...(estimate.officialNoticeTweetId ? [estimate.officialNoticeTweetId] : []),
-  ]);
+    ...(noticeId ? [noticeId] : []),
+  ], noticeId ? {
+    officialNoticeTweetId: noticeId,
+    observedAt: recoveryResult.observation.observedAt,
+  } : undefined);
   if (sourceResult.error) {
     return { status: "deferred", reason: "persisted_source_lookup_failed", eventKey };
   }
@@ -73,10 +78,6 @@ export async function generateMonitorResetCopyFromPersistedEvent(
     sourceRows: sourceResult.rows,
   });
   if (!context) return { status: "deferred", reason: "verified_source_context_unavailable", eventKey };
-
-  if (quoteId && context.sourceTweetId !== quoteId) {
-    return { status: "deferred", reason: "unverified_completion_quote", eventKey };
-  }
 
   const generationOptions = {
     canonicalEventKey: context.evidence.eventKey,

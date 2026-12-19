@@ -80,7 +80,7 @@ import {
   normalizeTiboTranslationValue,
 } from "@/lib/radar/tiboTranslationValidation";
 import { generateMonitorResetCopyFromPersistedEvent, type MonitorResetCopyIdentity } from "@/lib/radar/monitorResetCopyGeneration";
-import { getResetRefillQuoteNoticeId } from "@/lib/radar/monitorResetCopyLifecycle";
+import { getResetRefillQuoteNoticeId } from "@/lib/radar/tiboResetRefillQuote";
 import { isBearerAuthorizationValid } from "@/lib/security/bearerAuth";
 import {
   getTemporalNoticeExpiry,
@@ -467,7 +467,7 @@ async function generateMonitorResetCopyBestEffort(
 ) {
   try {
     const generation = await generateMonitorResetCopyFromPersistedEvent(client, identity);
-    if (generation.copyWritten && "canonicalEventKey" in identity && identity.completionQuoteTweetId) {
+    if (generation.copyWritten) {
       await invalidateRadarCache("display-names");
     }
     if (generation.status === "deferred") {
@@ -504,6 +504,21 @@ function getTiboPostIdentity(tweetUrl: string) {
     return match ? { authorHandle: `@${match[1]!.toLowerCase()}`, tweetId: match[2]! } : null;
   } catch {
     return null;
+  }
+}
+
+async function reconcileRefillQuoteCopy(
+  client: ReturnType<typeof getSupabaseServiceClient>,
+  text: string,
+  quote: { isReply?: boolean; isQuote?: boolean; quoteAuthorHandle?: string | null; quoteTweetUrl?: string | null },
+) {
+  const completionNoticeTweetId = getResetRefillQuoteNoticeId({
+    text,
+    is_reply: quote.isReply, is_quote: quote.isQuote,
+    quote_author_handle: quote.quoteAuthorHandle, quote_tweet_url: quote.quoteTweetUrl,
+  });
+  if (completionNoticeTweetId) {
+    await generateMonitorResetCopyBestEffort(client, { completionNoticeTweetId });
   }
 }
 
@@ -805,6 +820,7 @@ async function handleTiboWebhookPost(
                 return NextResponse.json({ error: "Future reply cache invalidation unavailable" }, { status: 503 });
               }
             }
+            await reconcileRefillQuoteCopy(supabase, enrichmentResult.value.text, replyMetadata);
             return NextResponse.json({ success: true, status: result.status }, { status: 200 });
           }
 
@@ -2122,16 +2138,7 @@ async function handleTiboWebhookPost(
       });
     }
 
-    const quotedResetNoticeId = getResetRefillQuoteNoticeId({
-      text, is_reply: replyMetadata.isReply, is_quote: replyMetadata.isQuote,
-      quote_author_handle: replyMetadata.quoteAuthorHandle, quote_tweet_url: replyMetadata.quoteTweetUrl,
-    });
-    if (quotedResetNoticeId) {
-      await generateMonitorResetCopyBestEffort(supabase, {
-        canonicalEventKey: `tibo-reset-${quotedResetNoticeId}`,
-        completionQuoteTweetId: tweetId,
-      });
-    }
+    await reconcileRefillQuoteCopy(supabase, text, replyMetadata);
 
     const newlyAdopted = adoptionClaim?.status === "claimed_new";
     const formalAdoption = buildFormalAdoptionResult(newlyAdopted, formalCandidateForResponse);

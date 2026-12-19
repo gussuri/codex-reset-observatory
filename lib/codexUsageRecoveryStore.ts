@@ -1537,6 +1537,23 @@ export async function readResetExecutionEstimateByRecoveryObservationId(
   };
 }
 
+/** Resolve an existing monitor-backed event from its persisted official notice. */
+export async function readResetExecutionEstimateByOfficialNoticeId(
+  client: SupabaseClient<any>,
+  tweetId: string,
+) {
+  const result = await client
+    .from("reset_execution_estimates")
+    .select(EXECUTION_ESTIMATE_COLUMNS)
+    .eq("official_notice_tweet_id", tweetId)
+    .not("recovery_observation_id", "is", null)
+    .maybeSingle();
+  return {
+    estimate: toResetExecutionEstimate(result.data as ResetExecutionEstimateRow | null),
+    error: result.error,
+  };
+}
+
 export async function readCodexRecoveryObservationById(
   client: SupabaseClient<any>,
   observationId: string,

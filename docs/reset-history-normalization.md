@@ -311,3 +311,10 @@ BANKED は global forced reset と別の delivery method です。現在の [`li
 - probability formula、public-v1 schema、regular/BANKED の recovery source semantics
 
 今後この領域を変更する場合は、まずこの文書と列挙した実装・テストを読み、変更が source normalization、canonical identity/chronology、または presentation のどの層に属するかを明示してください。
+
+
+### 引用による完了報告と表示コピー
+
+モニター観測に紐づく確定イベントでは、予告を自分で引用した完了報告を名称・補足の根拠にだけ追加できる。対象は同一著者・同一予告ID・引用本文一致で、実施観測後90分以内に保存された非拒否投稿。投稿受信時とモニター観測時で同じ保存済み根拠を読む。引用検索に失敗した場合は、根拠の少ない版で上書きせず生成を見送る。
+
+この完了報告は新しいリセットや次回予告を作らない。イベントキー・実施時刻・手動の見出しを変更せず、実際の後続予告や未判定の別投稿の意味も変えない。

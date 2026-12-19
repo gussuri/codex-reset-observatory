@@ -29,6 +29,9 @@ import {
 import { isVerifiedTiboFutureReplyNoticeInExecutionWindow } from "./tiboFutureReplyNotice";
 import type { ResetDisplayNameSourceRow } from "./resetDisplayNameSourceContext";
 import type { WindowEventLike } from "./types";
+import {
+  getResetRefillQuoteNoticeId, RESET_REFILL_QUOTE_MAX_AGE_MS, tiboStatusId,
+} from "./tiboResetRefillQuote";
 
 export type MonitorResetCopySourceRow = ResetDisplayNameSourceRow;
 
@@ -74,6 +77,7 @@ function isMissingReplyProofColumnsError(error: unknown) {
 export async function fetchMonitorResetCopySourceRows(
   supabase: SupabaseClient,
   sourceTweetIds: readonly string[],
+  completionLookup?: { officialNoticeTweetId: string; observedAt: string },
 ): Promise<{ rows: MonitorResetCopySourceRow[]; error: unknown | null }> {
   const ids = Array.from(new Set(sourceTweetIds.map((id) => id.trim()).filter(Boolean)));
   if (ids.length === 0) return { rows: [], error: null };
@@ -94,7 +98,29 @@ export async function fetchMonitorResetCopySourceRows(
   }
   if (result.error) return { rows: [], error: result.error };
 
-  const dataRows: unknown[] = Array.isArray(result.data) ? result.data : [];
+  const dataRows: unknown[] = Array.isArray(result.data) ? [...result.data] : [];
+  const noticeId = completionLookup?.officialNoticeTweetId;
+  if (noticeId) {
+    const since = parseTime(completionLookup.observedAt);
+    if (since === null || !/^\d{1,30}$/.test(noticeId) || !ids.includes(noticeId)) {
+      return { rows: [], error: new Error("invalid completion lookup identity") };
+    }
+    const quoteLimit = 32;
+    const quotes = await supabase
+      .from("tibo_signals")
+      .select(fullColumns)
+      .in("quote_tweet_url", ["x.com", "twitter.com"].map(host => 'https://' + host + '/thsottiaux/status/' + noticeId))
+      .eq("is_quote", true)
+      .gte("tweet_created_at", new Date(since).toISOString())
+      .lte("tweet_created_at", new Date(since + RESET_REFILL_QUOTE_MAX_AGE_MS).toISOString())
+      .order("tweet_created_at", { ascending: false })
+      .limit(quoteLimit + 1);
+    // A partial/failed lookup cannot replace already-enriched copy.
+    if (quotes.error || !Array.isArray(quotes.data) || quotes.data.length > quoteLimit) {
+      return { rows: [], error: quotes.error ?? new Error("completion lookup incomplete") };
+    }
+    dataRows.push(...quotes.data);
+  }
   const rows = dataRows.flatMap((raw): MonitorResetCopySourceRow[] => {
     if (!raw || typeof raw !== "object") return [];
     const value = raw as Record<string, unknown>;
@@ -200,18 +226,6 @@ function classifySourceRow(
   return null;
 }
 
-function tiboStatusId(url: string | null | undefined) {
-  return /^https:\/\/(?:x|twitter)\.com\/thsottiaux\/status\/(\d{1,30})$/i.exec(url?.trim() ?? "")?.[1] ?? null;
-}
-
-export function getResetRefillQuoteNoticeId(row: Pick<MonitorResetCopySourceRow,
-  "text" | "is_reply" | "is_quote" | "quote_author_handle" | "quote_tweet_url">) {
-  if (row.is_quote !== true || row.is_reply === true ||
-    row.quote_author_handle?.trim().toLowerCase().replace(/^@/, "") !== "thsottiaux" ||
-    !/^back to\s+100\s*%\.(?:\s|$)/i.test(row.text.trim())) return null;
-  return tiboStatusId(row.quote_tweet_url);
-}
-
 function getVerifiedCompletionQuotes(
   rows: readonly MonitorResetCopySourceRow[],
   canonicalSources: readonly UsableSource[],
@@ -230,7 +244,7 @@ function getVerifiedCompletionQuotes(
       row.tweet_id === notice.tweet_id ||
       getResetRefillQuoteNoticeId(row) !== notice.tweet_id ||
       row.quote_context_text?.trim().replace(/\s+/g, " ") !== notice.text.trim().replace(/\s+/g, " ") ||
-      postedAt === null || postedAt < observedMs || postedAt - observedMs > 90 * 60_000) return [];
+      postedAt === null || postedAt < observedMs || postedAt - observedMs > RESET_REFILL_QUOTE_MAX_AGE_MS) return [];
     return [{ row, role: "verified quote completion", replyProof: null, replyParent: null }];
   }).sort(compareSources);
 }

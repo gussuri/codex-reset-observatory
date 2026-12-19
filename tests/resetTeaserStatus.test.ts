@@ -1018,3 +1018,26 @@ test("teaser strength changes calibrated probabilities while preserving UI statu
   assert.equal(weak.resetTeaserStatus, "weak");
   assert.equal(strong.resetTeaserStatus, "strong");
 });
+
+
+test("a completion-only self-quote is not a hint, including alongside a real future hint", () => {
+  const completion = signal("12346", "2026-08-03T23:00:00.000Z", null, {
+    text: "Back to 100%. What will you do this weekend?",
+    tweet_url: "https://x.com/thsottiaux/status/12346",
+    is_quote: true,
+    quote_tweet_url: "https://x.com/thsottiaux/status/12345",
+    quote_author_handle: "@thsottiaux",
+    quote_context_text: "Reset landing tomorrow by 4pm PST.",
+  });
+  const boundary = "2026-08-03T22:45:00.000Z";
+  assert.equal(aggregateResetTeaserStatus([completion], boundary, NOW), "none");
+  const publicSnapshot = toPublicRadarSnapshot(
+    getLocalRadarData({ calculationNow: NOW, recentTiboSignals: [completion] }), "ja", { calculationNow: NOW },
+  );
+  assert.equal(publicSnapshot.resetTeaserStatus, "none");
+  assert.equal(aggregateResetTeaserStatus([completion, signal("unreviewed", completion.tweet_created_at)], boundary, NOW), "unknown");
+  assert.equal(aggregateResetTeaserStatus([completion, signal("future", completion.tweet_created_at, "weak")], boundary, NOW), "weak");
+  assert.equal(aggregateResetTeaserStatus([
+    { ...completion, text: "Back to 100%. Another reset tomorrow.", teaser_strength: "strong" },
+  ], boundary, NOW), "strong");
+});

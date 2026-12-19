@@ -12,6 +12,8 @@ import { isTiboHandle } from "./tiboHandle";
 import { isTiboUnscheduledOfficialNoticeEligible } from "./tiboNoticeEligibility";
 import { isVerifiedTiboFutureReplyNotice } from "./tiboFutureReplyNotice";
 
+import { isCompletionOnlyRefillQuote } from "./tiboResetRefillQuote";
+
 export const TIBO_TEASER_STRENGTHS = ["strong", "weak", "none"] as const;
 
 export type TeaserStrength = (typeof TIBO_TEASER_STRENGTHS)[number];
@@ -52,6 +54,7 @@ const RESET_TEASER_LOOKBACK_MS = 48 * 60 * 60 * 1000;
 
 export type ResetTeaserSignal = {
   tweet_id?: string;
+  tweet_url?: string | null;
   logical_post_id?: string | null;
   tweet_created_at: string;
   text?: string | null;
@@ -630,6 +633,8 @@ export function getTeaserStrengthSignals(
         signal.verification_status !== "rejected" &&
         (isUiFallback || signal.signal_type !== "official_notice") &&
         signal.signal_type !== "reset_executed" &&
+        (signal.is_secondary_future_signal ||
+          signal.signal_type !== "irrelevant" || !isCompletionOnlyRefillQuote(signal)) &&
         (includeReplies || signal.is_reply !== true),
     );
     });

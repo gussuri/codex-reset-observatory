@@ -528,3 +528,62 @@ test("copy uses a verified same-author completion quote without changing the res
     { ...quote, verification_status: "rejected" },
   ]) assert.doesNotMatch(assemble(invalid)?.sourceContext ?? "", /verified quote completion/);
 });
+
+
+test("persisted copy lookup converges in either arrival order and on replay", async () => {
+  const { fetchMonitorResetCopySourceRows, buildMonitorConfirmedResetCopyContext } = await import("../lib/radar/monitorResetCopyLifecycle");
+  const noticeText = "Reset landing tomorrow by 4pm PST. Merry GPT-6.3 Astra.";
+  const notice = signalRow(NOTICE_ID, noticeText, "official_notice", "2026-08-30T23:50:00.000Z", {
+    expected_end_at: "2026-08-31T01:00:00.000Z",
+  });
+  const quote = signalRow(REPLY_ID, "Back to 100%. What will you do this weekend?", "reset_executed", "2026-08-31T00:24:00.000Z", {
+    signal_type: "irrelevant", is_quote: true, is_reply: false, quote_tweet_url: notice.tweet_url, quote_author_handle: "@thsottiaux", quote_context_text: noticeText,
+  });
+  const estimated = estimate({
+    resetEventKey: `tibo-reset-${NOTICE_ID}`, tiboPrimaryTweetId: NOTICE_ID, tiboSourceTweetIds: [NOTICE_ID],
+  });
+  const recovered = observation("observed");
+  let stored = [notice];
+  let queriesFail = false;
+  const client = {
+    from() {
+      let rows = [...stored];
+      let quoteLookup = false;
+      const query = {
+        select() { return this; },
+        in(key: "tweet_id" | "quote_tweet_url", values: string[]) {
+          quoteLookup = key === "quote_tweet_url";
+          rows = rows.filter(row => values.includes(row[key] ?? "")); return this;
+        },
+        eq(key: "is_quote", value: boolean) { rows = rows.filter(row => row[key] === value); return this; },
+        gte(key: "tweet_created_at", value: string) { rows = rows.filter(row => Date.parse(row[key] ?? "") >= Date.parse(value)); return this; },
+        lte(key: "tweet_created_at", value: string) { rows = rows.filter(row => Date.parse(row[key] ?? "") <= Date.parse(value)); return this; },
+        order() { return this; },
+        limit(n: number) { return Promise.resolve(queriesFail && quoteLookup ? { data: null, error: { message: "lookup unavailable" } } : { data: rows.slice(0, n), error: null }); },
+      };
+      return query;
+    },
+  } as unknown as Parameters<typeof fetchMonitorResetCopySourceRows>[0];
+  const read = async () => {
+    const result = await fetchMonitorResetCopySourceRows(client, [NOTICE_ID], {
+      officialNoticeTweetId: NOTICE_ID,
+      observedAt: recovered.observedAt,
+    });
+    if (result.error) return null;
+    return buildMonitorConfirmedResetCopyContext({
+      estimate: estimated, recoveryObservation: recovered, sourceRows: result.rows, now: new Date("2026-08-31T00:25:00.000Z"),
+    });
+  };
+  const observationFirst = await read();
+  assert.equal(observationFirst?.sourceTweetId, NOTICE_ID);
+  stored = [notice, quote];
+  const quoteLater = await read();
+  assert.equal(quoteLater?.sourceTweetId, REPLY_ID);
+  assert.equal(quoteLater?.item.id, observationFirst?.item.id);
+  assert.equal(quoteLater?.item.completed_at, observationFirst?.item.completed_at);
+  assert.equal((await read())?.evidence.fingerprint, quoteLater?.evidence.fingerprint);
+  stored = [quote, notice];
+  assert.equal((await read())?.evidence.fingerprint, quoteLater?.evidence.fingerprint);
+  queriesFail = true;
+  assert.equal(await read(), null, "a quote lookup failure must not downgrade a prior enriched input");
+});
