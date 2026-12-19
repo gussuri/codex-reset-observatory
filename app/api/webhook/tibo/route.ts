@@ -79,7 +79,8 @@ import {
   isTiboTranslationValid,
   normalizeTiboTranslationValue,
 } from "@/lib/radar/tiboTranslationValidation";
-import { generateMonitorResetCopyFromPersistedEvent } from "@/lib/radar/monitorResetCopyGeneration";
+import { generateMonitorResetCopyFromPersistedEvent, type MonitorResetCopyIdentity } from "@/lib/radar/monitorResetCopyGeneration";
+import { getResetRefillQuoteNoticeId } from "@/lib/radar/monitorResetCopyLifecycle";
 import { isBearerAuthorizationValid } from "@/lib/security/bearerAuth";
 import {
   getTemporalNoticeExpiry,
@@ -462,10 +463,13 @@ async function reconcileVerifiedFutureReply(
 
 async function generateMonitorResetCopyBestEffort(
   client: ReturnType<typeof getSupabaseServiceClient>,
-  identity: { recoveryObservationId: string } | { canonicalEventKey: string },
+  identity: MonitorResetCopyIdentity,
 ) {
   try {
     const generation = await generateMonitorResetCopyFromPersistedEvent(client, identity);
+    if (generation.copyWritten && "canonicalEventKey" in identity && identity.completionQuoteTweetId) {
+      await invalidateRadarCache("display-names");
+    }
     if (generation.status === "deferred") {
       console.info("[Webhook] Monitor-backed reset copy generation deferred", {
         reason: generation.reason,
@@ -2115,6 +2119,17 @@ async function handleTiboWebhookPost(
     if (monitorCompletionObservation?.id) {
       await generateMonitorResetCopyBestEffort(supabase, {
         recoveryObservationId: monitorCompletionObservation.id,
+      });
+    }
+
+    const quotedResetNoticeId = getResetRefillQuoteNoticeId({
+      text, is_reply: replyMetadata.isReply, is_quote: replyMetadata.isQuote,
+      quote_author_handle: replyMetadata.quoteAuthorHandle, quote_tweet_url: replyMetadata.quoteTweetUrl,
+    });
+    if (quotedResetNoticeId) {
+      await generateMonitorResetCopyBestEffort(supabase, {
+        canonicalEventKey: `tibo-reset-${quotedResetNoticeId}`,
+        completionQuoteTweetId: tweetId,
       });
     }
 

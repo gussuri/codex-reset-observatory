@@ -3197,27 +3197,15 @@ test("curated Tibo post translation overrides low-quality machine translation st
 });
 
 
-test("home shows the temporary partial-recovery note above history only during its display window", () => {
-  const render = (initialFetchedAt: string, locale: Locale = "ja") =>
-    renderToStaticMarkup(React.createElement(RadarDashboard, {
+test("home no longer shows the withdrawn partial-recovery advisory in any locale", () => {
+  for (const locale of ["ja", "en", "zh"] as const) {
+    const markup = renderToStaticMarkup(React.createElement(RadarDashboard, {
       initialData: null,
-      initialFetchedAt: "2026-12-14T23:00:00.000Z",
-      advisoryRenderedAt: initialFetchedAt,
+      initialFetchedAt: "2026-12-20T00:00:00.000Z",
+      ...{ advisoryRenderedAt: "2026-12-20T00:00:00.000Z" },
       locale,
     }));
-  const afterObservation = "2026-12-17T22:18:00.000Z";
-  const live = render(afterObservation);
-  const heading = "一部アカウントで週間利用枠がリセット";
-  assert.ok(live.indexOf(heading) >= 0);
-  assert.ok(live.indexOf(heading) < live.indexOf("直近のリセット履歴"));
-  assert.match(live, /当サイトでも12月17日 22:17 UTCに週間利用枠のリセットを観測しました/);
-  assert.match(live, /全ユーザーを対象としたリセットは確認されていません/);
-  assert.match(live, /利用者の報告（Reddit）/);
-  assert.match(render(afterObservation, "en"), /We also observed a weekly limit reset on December 17 at 22:17 UTC/);
-  assert.match(render(afterObservation, "zh"), /本站也于 12 月 17 日 22:17 UTC观测到每周用量额度重置/);
-  assert.match(render("2026-12-15T10:25:00.000Z"), new RegExp(heading));
-  assert.doesNotMatch(render("2026-12-15T10:24:59.999Z"), new RegExp(heading));
-  assert.match(render("2026-12-22T10:24:59.999Z"), new RegExp(heading));
-  assert.doesNotMatch(render("2026-12-22T10:25:00.000Z"), new RegExp(heading));
+    assert.doesNotMatch(markup, /partial-recovery-advisory|1yl1d27/);
+  }
 });
 

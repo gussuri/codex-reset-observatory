@@ -493,3 +493,38 @@ test("multiple monitor-confirmed events keep their source context and fingerprin
   assert.equal(second.sourceContext.includes(NOTICE_ID), false);
   assert.equal(second.sourceContext.includes(ROOT_ID), false);
 });
+
+test("copy uses a verified same-author completion quote without changing the reset identity or time", () => {
+  const noticeText = "Reset landing tomorrow by 4pm PST. Merry GPT-6.3 Astra.";
+  const notice = signalRow(NOTICE_ID, noticeText, "official_notice", "2026-08-30T23:50:00.000Z", {
+    expected_end_at: "2026-08-31T01:00:00.000Z",
+  });
+  const quote = signalRow(REPLY_ID, "Back to 100%. What will you do this weekend?", "reset_executed", "2026-08-31T00:24:00.000Z", {
+    is_quote: true,
+    is_reply: false,
+    quote_tweet_url: notice.tweet_url,
+    quote_author_handle: "@thsottiaux",
+    quote_context_text: noticeText,
+    signal_type: "irrelevant",
+  });
+  const estimated = estimate({
+    resetEventKey: `tibo-reset-${NOTICE_ID}`, tiboPrimaryTweetId: NOTICE_ID,
+    tiboSourceTweetIds: [NOTICE_ID],
+  });
+  const assemble = (source: MonitorResetCopySourceRow) => buildMonitorConfirmedResetCopyContext({
+    estimate: estimated, recoveryObservation: observation("observed"),
+    sourceRows: [notice, source], now: new Date("2026-08-31T00:25:00.000Z"),
+  });
+  const result = assemble(quote);
+  assert.equal(result?.item.id, estimated.resetEventKey);
+  assert.equal(result?.sourceTweetId, REPLY_ID);
+  assert.match(result?.sourceContext ?? "", /verified quote completion.*\nBack to 100%/);
+  for (const invalid of [
+    { ...quote, quote_author_handle: "@someoneelse" },
+    { ...quote, quote_tweet_url: `https://x.com/thsottiaux/status/${ROOT_ID}` },
+    { ...quote, quote_context_text: "another reset" },
+    { ...quote, text: "Back to 100% battery." },
+    { ...quote, tweet_created_at: "2026-08-30T23:59:00.000Z" },
+    { ...quote, verification_status: "rejected" },
+  ]) assert.doesNotMatch(assemble(invalid)?.sourceContext ?? "", /verified quote completion/);
+});

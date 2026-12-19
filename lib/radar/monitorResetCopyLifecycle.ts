@@ -49,7 +49,7 @@ export type MonitorConfirmedResetCopyContext = {
   evidence: MonitorResetCopyEvidence;
 };
 
-type SourceRole = "notice" | "completion" | "verified reply notice" | "verified reply completion";
+type SourceRole = "notice" | "completion" | "verified reply notice" | "verified reply completion" | "verified quote completion";
 
 type UsableSource = {
   row: MonitorResetCopySourceRow;
@@ -198,6 +198,41 @@ function classifySourceRow(
     return { row, role: "completion", replyProof: null, replyParent: null };
   }
   return null;
+}
+
+function tiboStatusId(url: string | null | undefined) {
+  return /^https:\/\/(?:x|twitter)\.com\/thsottiaux\/status\/(\d{1,30})$/i.exec(url?.trim() ?? "")?.[1] ?? null;
+}
+
+export function getResetRefillQuoteNoticeId(row: Pick<MonitorResetCopySourceRow,
+  "text" | "is_reply" | "is_quote" | "quote_author_handle" | "quote_tweet_url">) {
+  if (row.is_quote !== true || row.is_reply === true ||
+    row.quote_author_handle?.trim().toLowerCase().replace(/^@/, "") !== "thsottiaux" ||
+    !/^back to\s+100\s*%\.(?:\s|$)/i.test(row.text.trim())) return null;
+  return tiboStatusId(row.quote_tweet_url);
+}
+
+function getVerifiedCompletionQuotes(
+  rows: readonly MonitorResetCopySourceRow[],
+  canonicalSources: readonly UsableSource[],
+  estimate: ResetExecutionEstimate,
+  observedAt: string,
+): UsableSource[] {
+  const notice = canonicalSources.find(({ row, role }) =>
+    role === "notice" && row.signal_type === "official_notice" &&
+    row.tweet_id === estimate.officialNoticeTweetId
+  )?.row;
+  const observedMs = parseTime(observedAt);
+  if (!notice || observedMs === null || tiboStatusId(notice.tweet_url) !== notice.tweet_id) return [];
+  return rows.flatMap((row): UsableSource[] => {
+    const postedAt = parseTime(row.tweet_created_at);
+    if (row.verification_status === "rejected" || tiboStatusId(row.tweet_url) !== row.tweet_id ||
+      row.tweet_id === notice.tweet_id ||
+      getResetRefillQuoteNoticeId(row) !== notice.tweet_id ||
+      row.quote_context_text?.trim().replace(/\s+/g, " ") !== notice.text.trim().replace(/\s+/g, " ") ||
+      postedAt === null || postedAt < observedMs || postedAt - observedMs > 90 * 60_000) return [];
+    return [{ row, role: "verified quote completion", replyProof: null, replyParent: null }];
+  }).sort(compareSources);
 }
 
 function compareSources(left: UsableSource, right: UsableSource) {
@@ -479,9 +514,14 @@ export function buildMonitorConfirmedResetCopyContext(input: {
   });
   if (canonicalSources.length === 0) return null;
 
-  const sourceContext = buildSourceContext(item, recoveryObservation, canonicalSources);
+  // A verified self-quote enriches copy; it never creates or re-times a reset.
+  const completionQuotes = getVerifiedCompletionQuotes(
+    Array.from(uniqueRows.values()), canonicalSources, estimate, recoveryObservation.observedAt,
+  );
+  const copySources = [...canonicalSources, ...completionQuotes].sort(compareSources);
+  const sourceContext = buildSourceContext(item, recoveryObservation, copySources);
   if (!sourceContext) return null;
-  const fingerprint = buildFingerprint(estimate, recoveryObservation, canonicalSources);
+  const fingerprint = buildFingerprint(estimate, recoveryObservation, copySources);
   const evidence: MonitorResetCopyEvidence = {
     eventKey: estimate.resetEventKey,
     recoveryObservationId: recoveryObservation.id,
@@ -494,6 +534,6 @@ export function buildMonitorConfirmedResetCopyContext(input: {
   if (!isMonitorConfirmedResetCopyEvidence(item, evidence, input.now ?? new Date())) return null;
 
   const completionSource = canonicalSources.find((source) => source.role !== "notice");
-  const sourceTweetId = completionSource?.row.tweet_id ?? canonicalSources[0]?.row.tweet_id ?? null;
+  const sourceTweetId = completionQuotes.at(-1)?.row.tweet_id ?? completionSource?.row.tweet_id ?? canonicalSources[0]?.row.tweet_id ?? null;
   return { item, sourceContext, sourceTweetId, evidence };
 }

@@ -10,12 +10,18 @@ import { ensureResetDisplayNameForEvent } from "./resetDisplayNameStore";
 import { ensureResetEventMetadataForEvent } from "./resetEventMetadataStore";
 import { RANDOM_RESET_NAME_MODEL } from "./randomResetNaming";
 
+export type MonitorResetCopyIdentity = { recoveryObservationId: string } | {
+  canonicalEventKey: string;
+  completionQuoteTweetId?: string;
+};
+
 export type MonitorResetCopyGenerationOutcome = {
   status: "generated" | "deferred";
   reason?: string;
   eventKey?: string;
   displayNameStatus?: string;
   metadataStatus?: string;
+  copyWritten?: boolean;
 };
 
 /**
@@ -26,7 +32,7 @@ export type MonitorResetCopyGenerationOutcome = {
  */
 export async function generateMonitorResetCopyFromPersistedEvent(
   client: SupabaseClient<any>,
-  identity: { recoveryObservationId: string } | { canonicalEventKey: string },
+  identity: MonitorResetCopyIdentity,
 ): Promise<MonitorResetCopyGenerationOutcome> {
   const estimateResult = "recoveryObservationId" in identity
     ? await readResetExecutionEstimateByRecoveryObservationId(client, identity.recoveryObservationId)
@@ -50,7 +56,10 @@ export async function generateMonitorResetCopyFromPersistedEvent(
     return { status: "deferred", reason: "persisted_recovery_unavailable", eventKey };
   }
 
+  const quoteId = "canonicalEventKey" in identity ? identity.completionQuoteTweetId : undefined;
+  if (quoteId && !/^\d{1,30}$/.test(quoteId)) return { status: "deferred", reason: "invalid_quote_identity", eventKey };
   const sourceResult = await fetchMonitorResetCopySourceRows(client, [
+    ...(quoteId ? [quoteId] : []),
     ...estimate.tiboSourceTweetIds,
     ...(estimate.officialNoticeTweetId ? [estimate.officialNoticeTweetId] : []),
   ]);
@@ -64,6 +73,10 @@ export async function generateMonitorResetCopyFromPersistedEvent(
     sourceRows: sourceResult.rows,
   });
   if (!context) return { status: "deferred", reason: "verified_source_context_unavailable", eventKey };
+
+  if (quoteId && context.sourceTweetId !== quoteId) {
+    return { status: "deferred", reason: "unverified_completion_quote", eventKey };
+  }
 
   const generationOptions = {
     canonicalEventKey: context.evidence.eventKey,
@@ -84,5 +97,7 @@ export async function generateMonitorResetCopyFromPersistedEvent(
     eventKey: context.evidence.eventKey,
     displayNameStatus: displayName.status,
     metadataStatus: metadata.status,
+    copyWritten: (!displayName.skipped && displayName.status === "accepted") ||
+      (metadata.wrote && metadata.status === "success"),
   };
 }

@@ -65,7 +65,6 @@ export default async function ChineseHome() {
       initialData={pageData.initialData}
       initialFetchedAt={pageData.initialData.checkedAt}
       randomResetHeatmapEventTimes={pageData.randomResetHeatmapEventTimes}
-      advisoryRenderedAt={new Date().toISOString()}
       locale="zh"
     />
   );
