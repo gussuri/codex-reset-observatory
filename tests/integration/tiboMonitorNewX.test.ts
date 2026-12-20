@@ -20,6 +20,14 @@ function post(handle: string, id: string, body: string, extra = "") {
     </div>${body}</div>${extra}<div data-engagement-action="reply"></div></div></div></article>`;
 }
 
+function groupedReply(parent: string, child: string) {
+  return `<li data-index="0"><div class="flex flex-col">${parent}${child}</div></li>`;
+}
+
+function entry(handle: string, id: string, body: string) {
+  return `<div role="article" data-navigation-stop data-href="/${handle}/status/${id}">${post(handle, id, body)}</div>`;
+}
+
 test("new X layout isolates visible authors, status identity, body and quote; old layout stays supported", async () => {
   const browser = await chromium.launch({ headless: true });
   try {
@@ -98,7 +106,7 @@ test("new X layout isolates visible authors, status identity, body and quote; ol
   }
 });
 
-test("unpacked extension sends a new-layout post and an explicit reply through the real service worker", async () => {
+test("unpacked extension sends a new-layout post and a grouped reply through the real service worker", async () => {
   const path = resolve("extension/tibo-monitor");
   const profile = mkdtempSync(join(tmpdir(), "tibo-fixture-chrome-"));
   const context = await chromium.launchPersistentContext(profile, {
@@ -121,15 +129,18 @@ test("unpacked extension sends a new-layout post and an explicit reply through t
       };
       await root.chrome.storage.local.set({ webhook_secret: "fixture-token", observatory_domain: "https://codex.gussuriworks.com" });
     });
-    const marker = '<div aria-label="Replying to"><a href="/someone">@someone</a></div>';
     await context.route("**/*", async (route) => {
       const uri = new URL(route.request().url());
       if (uri.origin !== "https://x.com") return route.abort();
       const html = uri.pathname === "/thsottiaux"
         ? post("thsottiaux", completion, '<div dir="auto" lang="en">Fixture primary post</div>')
           + post("someone", "2134413765903069227", '<div dir="auto" lang="en">Must not send</div>')
-        : post("thsottiaux", "2134413765903069225", '<div dir="auto" lang="en">Fixture reply</div>', marker)
-          + post("thsottiaux", "2134413765903069226", '<div dir="auto" lang="en">Unknown relation</div>');
+        : '<ul>' + groupedReply(
+            entry("someone", "2134413765903069222", '<div dir="auto" lang="en">Fixture parent</div>'),
+            entry("thsottiaux", "2134413765903069225", '<div dir="auto" lang="en">Fixture reply</div>'),
+          ) + '<li data-index="1"><div class="flex flex-col">'
+          + entry("thsottiaux", "2134413765903069226", '<div dir="auto" lang="en">Unknown relation</div>')
+          + '</div></li></ul>';
       await route.fulfill({ contentType: "text/html", body: `<!doctype html><main>${html}</main>` });
     });
     const posts = await context.newPage();
@@ -139,14 +150,16 @@ test("unpacked extension sends a new-layout post and an explicit reply through t
       sends: { url: string; payload: Record<string, unknown> }[];
     }).sends.filter(({ url }) => url.endsWith("/api/webhook/tibo")).map(({ payload }) => payload));
     let sends = await readSent();
-    for (let i = 0; i < 100 && sends.length < 2; i += 1) {
+    for (let i = 0; i < 100 && sends.filter((p) => p.sourceTimeline).length < 2; i += 1) {
       await delay(100);
       sends = await readSent();
     }
-    assert.deepEqual(sends.map((p) => [p.tweetId, p.text, p.isReply, p.sourceTimeline, p.replyToHandles]).sort(), [
+    assert.deepEqual(sends.filter((p) => p.sourceTimeline).map((p) => [p.tweetId, p.text, p.isReply, p.sourceTimeline, p.replyToHandles]).sort(), [
       [completion, "Fixture primary post", false, "profile", []],
       ["2134413765903069225", "Fixture reply", true, "with_replies", ["@someone"]],
     ]);
+    assert.equal(sends.find((p) => p.sourceTimeline === "with_replies")?.replyParentTweetId, "2134413765903069222");
+    assert.ok(sends.every((p) => p.tweetId === completion || p.tweetId === "2134413765903069225"));
     assert.equal(sends.find((p) => p.tweetId === completion)?.tweetCreatedAt, "2026-12-19T22:21:11.938Z");
   } finally {
     await context.close();

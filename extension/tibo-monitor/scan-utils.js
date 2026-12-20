@@ -651,6 +651,46 @@
     };
   }
 
+  function resolveGroupedNewReply(article) {
+    // The new Replies feed renders a thread as two ordered post entries in
+    // one virtualized list row. Never infer relationships across rows.
+    const entrySelector = 'div[role="article"][data-navigation-stop][data-href]';
+    const replyEntry = article.parentElement;
+    if (!replyEntry?.matches(entrySelector)) return null;
+    const group = replyEntry.parentElement;
+    const row = group?.parentElement;
+    if (!row?.matches("li[data-index]") || row.children.length !== 1) return null;
+    const entries = getElementChildren(group);
+    if (entries.length !== 2 || entries[1] !== replyEntry) return null;
+    const parentEntry = entries[0];
+    if (!parentEntry.matches(entrySelector)) return null;
+    const cards = entries.map((entry) => getElementChildren(entry).filter(isNewArticle));
+    if (cards.some((matches) => matches.length !== 1) || cards[1][0] !== article) return null;
+    const parentArticle = cards[0][0];
+    const parent = getTweetIdentity(parentArticle);
+    const reply = getTweetIdentity(article);
+    if (!parent || !reply || !/^\d{17,19}$/.test(parent.tweetId) || !/^\d{17,19}$/.test(reply.tweetId)
+        || BigInt(parent.tweetId) >= BigInt(reply.tweetId)
+        || extractQuoteTweetUrl(parentEntry.getAttribute("data-href"))?.url !== parent.tweetUrl
+        || extractQuoteTweetUrl(replyEntry.getAttribute("data-href"))?.url !== reply.tweetUrl) return null;
+
+    const context = getReplyParentContext(parentArticle);
+    return {
+      isReply: true,
+      replyToHandles: [parent.authorHandle],
+      replyParentTweetId: parent.tweetId,
+      replyParentTweetUrl: parent.tweetUrl,
+      replyContextText: context.ready ? context.text : null,
+      ...(!context.ready ? {
+        needsRetry: true,
+        needsExpansion: context.needsExpansion,
+        replyContextExpandControl: context.replyContextExpandControl,
+        replyContextExpansionKey: context.replyContextExpansionKey,
+        replyContextState: context.replyContextState,
+      } : {}),
+    };
+  }
+
   function extractReplyMetadata(article, options = {}) {
     let quoteMetadata;
     try {
@@ -662,6 +702,8 @@
     const marker = getReplyMarker(article);
     if (!marker) {
       if (isNewArticle(article) && options?.sourceTimeline === "with_replies") {
+        const groupedReply = resolveGroupedNewReply(article);
+        if (groupedReply) return { ...groupedReply, ...quoteMetadata };
         // The new Replies feed mixes standalone posts and replies. Until X
         // supplies a verified relationship, let the profile feed handle
         // standalone posts, rather than emitting an unverified top-level notice.

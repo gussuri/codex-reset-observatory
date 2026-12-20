@@ -48,10 +48,10 @@ X (旧Twitter) 上で Tibo 氏（`@thsottiaux`）の投稿をリアルタイム�
 3. `[Tibo Extension] Content script initialized with Translation Guard & Strict Storage-First InFlight Removal.` というログが表示されていることを確認します。
 4. 5分ごとに `[Tibo Extension] Heartbeat sent successfully by leader tab.` が出力され、新しい投稿が検知されると自動的に Webhook 送信が行われます。
 
-### Xの新旧レイアウト（v1.0.8）
+### Xの新旧レイアウト（v1.0.9）
 
 - 旧レイアウトの解析は維持します。新レイアウトでは投稿者欄の本人のリンク、本文、引用カードを別々に読み取ります。絶対時刻がない場合は、公開投稿IDに含まれる時刻を使い、丸められた相対時刻からは推測しません。
-- 新しい返信一覧で返信関係を確認できない投稿は、通常投稿として誤送信しません。通常投稿はプロフィール側で取得し、返信先が明示された返信は返信一覧から取得します。
+- 返信一覧では、同じ表示行の親・子2枚と両方の投稿URLが一致する組、または明示の返信マーカーを確認します。返信関係を確認できない投稿は、通常投稿として誤送信しません。通常投稿はプロフィール側で取得し、返信先が明示された返信は返信一覧から取得します。
 - 更新は監視プロファイルの `chrome://extensions` で既存の拡張を再読み込みし、プロフィール・返信タブを再読み込みします。拡張を削除しないため設定はそのままです。
 - ブラウザー回帰テスト: `pnpm exec playwright install chromium` の後に `pnpm exec tsx --test tests/integration/tiboMonitorNewX.test.ts`。
 
