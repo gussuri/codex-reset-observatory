@@ -1,0 +1,155 @@
+import assert from "node:assert/strict";
+import { chromium } from "@playwright/test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import test from "node:test";
+
+const monitorSource = readFileSync("extension/tibo-monitor/scan-utils.js", "utf8");
+const notice = "2134162240869916889";
+const completion = "2134413765903069224";
+
+function post(handle: string, id: string, body: string, extra = "") {
+  return `<article role="none"><div><div data-post-avatar="true"></div><div>
+    <div><div class="@container/post">
+      <div class="x-middot-group">
+        <a href="/${handle}"><span dir="ltr">@${handle}</span></a>
+        <a data-base-ui-tooltip-trigger href="/${handle}/status/${id}">1 hour</a>
+      </div><button aria-label="More">More</button>
+    </div>${body}</div>${extra}<div data-engagement-action="reply"></div></div></div></article>`;
+}
+
+test("new X layout isolates visible authors, status identity, body and quote; old layout stays supported", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    const quote = `<div data-slot="embedded-tweet-frame" data-href="/thsottiaux/status/${notice}" role="link">
+      <a aria-hidden="true" href="/thsottiaux/status/${notice}"></a>
+      <article><div dir="auto" lang="en">Reset landing tomorrow.</div></article>
+    </div>`;
+    await page.setContent(`<main>
+      ${post("thsottiaux", completion, '<div dir="auto" lang="en">Back to 100%.<br>What will you do this weekend?</div>', quote)}
+      ${post("someone", "2134413765903069225", '<div dir="auto" lang="en">Foreign post</div>', quote)}
+      ${post("thsottiaux", notice, '<div dir="auto" lang="en">Long text…<button>Show more</button></div>')}
+      ${post("thsottiaux", "12345", '<div dir="auto" lang="en">Unknown date</div>')}
+      ${post("thsottiaux", "2134413765903069226", '', quote)}
+      ${post("thsottiaux", "2134413765903069227", '<div dir="auto" lang="en" hidden>Not displayed</div>')}
+      <article data-testid="tweet">
+        <div data-testid="User-Name"><a href="/thsottiaux"><span>@thsottiaux</span></a><a href="/thsottiaux/status/123"><time datetime="2026-12-20T00:00:00Z"></time></a></div>
+        <div data-testid="tweetText">Legacy text</div>
+      </article>
+    </main>`);
+    await page.addScriptTag({ content: monitorSource });
+    const got = await page.evaluate(() => {
+      const { TiboMonitorScan: scan } = window as typeof window & {
+        TiboMonitorScan: {
+          getTimelineArticles(root: Document): Element[];
+          getTweetTextState(article: Element): { text: string; needsExpansion: boolean };
+          readTimelinePost(article: Element, now: number): { tweetId: string | null; datetime: string };
+          extractQuoteMetadata(article: Element): { quoteTweetUrl: string | null };
+        };
+      };
+      return scan.getTimelineArticles(document).map((article) => {
+        const state = scan.getTweetTextState(article);
+        const fields = scan.readTimelinePost(article, Date.parse("2026-12-20T00:30:00.000Z"));
+        return { id: fields.tweetId, date: fields.datetime, text: state.text, expanded: state.needsExpansion, quote: scan.extractQuoteMetadata(article).quoteTweetUrl };
+      });
+    });
+    assert.equal(got.length, 7);
+    assert.deepEqual(got[0], {
+      id: completion, date: "2026-12-19T22:21:11.938Z",
+      text: "Back to 100%.\nWhat will you do this weekend?", expanded: false,
+      quote: `https://x.com/thsottiaux/status/${notice}`,
+    });
+    assert.equal(got[1].id, null);
+    assert.equal(got[2].expanded, true);
+    assert.equal(got[3].date, "");
+    assert.equal(got[4].text, "");
+    assert.equal(got[5].text, "");
+    assert.equal(got[6].id, "123");
+    assert.equal(got[6].date, "2026-12-20T00:00:00Z");
+    assert.equal(got[6].text, "Legacy text");
+
+    const replyMetadata = await page.evaluate(() => {
+      const { TiboMonitorScan: scan } = window as typeof window & {
+        TiboMonitorScan: {
+          getTimelineArticles(root: Document): Element[];
+          extractReplyMetadata(article: Element, options: { sourceTimeline: string }): {
+            isReply: boolean; needsRetry?: boolean; replyToHandles: string[];
+          };
+        };
+      };
+      const [plain, marked] = scan.getTimelineArticles(document);
+      const before = scan.extractReplyMetadata(plain, { sourceTimeline: "with_replies" });
+      const marker = document.createElement("div");
+      marker.setAttribute("aria-label", "Replying to");
+      const author = document.createElement("a");
+      author.href = "/parent";
+      author.textContent = "@parent";
+      marker.append(author);
+      marked.prepend(marker);
+      const after = scan.extractReplyMetadata(marked, { sourceTimeline: "with_replies" });
+      return { held: before.needsRetry, isReply: after.isReply, handles: after.replyToHandles };
+    });
+    assert.deepEqual(replyMetadata, { held: true, isReply: true, handles: ["@parent"] });
+  } finally {
+    await browser.close();
+  }
+});
+
+test("unpacked extension sends a new-layout post and an explicit reply through the real service worker", async () => {
+  const path = resolve("extension/tibo-monitor");
+  const profile = mkdtempSync(join(tmpdir(), "tibo-fixture-chrome-"));
+  const context = await chromium.launchPersistentContext(profile, {
+    channel: "chromium",
+    headless: true,
+    args: [`--disable-extensions-except=${path}`, `--load-extension=${path}`],
+  });
+  try {
+    const worker = context.serviceWorkers()[0] || await context.waitForEvent("serviceworker");
+    await worker.evaluate(async () => {
+      type TestWorker = {
+        chrome: { storage: { local: { set(values: Record<string, string>): Promise<void> } } };
+        sends: { url: string; payload: Record<string, unknown> }[];
+      };
+      const root = globalThis as typeof globalThis & TestWorker;
+      root.sends = [];
+      root.fetch = async (resource, init) => {
+        root.sends.push({ url: String(resource), payload: JSON.parse(String(init?.body || "{}")) });
+        return new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } });
+      };
+      await root.chrome.storage.local.set({ webhook_secret: "fixture-token", observatory_domain: "https://codex.gussuriworks.com" });
+    });
+    const marker = '<div aria-label="Replying to"><a href="/someone">@someone</a></div>';
+    await context.route("**/*", async (route) => {
+      const uri = new URL(route.request().url());
+      if (uri.origin !== "https://x.com") return route.abort();
+      const html = uri.pathname === "/thsottiaux"
+        ? post("thsottiaux", completion, '<div dir="auto" lang="en">Fixture primary post</div>')
+          + post("someone", "2134413765903069227", '<div dir="auto" lang="en">Must not send</div>')
+        : post("thsottiaux", "2134413765903069225", '<div dir="auto" lang="en">Fixture reply</div>', marker)
+          + post("thsottiaux", "2134413765903069226", '<div dir="auto" lang="en">Unknown relation</div>');
+      await route.fulfill({ contentType: "text/html", body: `<!doctype html><main>${html}</main>` });
+    });
+    const posts = await context.newPage();
+    const replies = await context.newPage();
+    await Promise.all([posts.goto("https://x.com/thsottiaux"), replies.goto("https://x.com/thsottiaux/with_replies")]);
+    const readSent = () => worker.evaluate(() => (globalThis as typeof globalThis & {
+      sends: { url: string; payload: Record<string, unknown> }[];
+    }).sends.filter(({ url }) => url.endsWith("/api/webhook/tibo")).map(({ payload }) => payload));
+    let sends = await readSent();
+    for (let i = 0; i < 100 && sends.length < 2; i += 1) {
+      await delay(100);
+      sends = await readSent();
+    }
+    assert.deepEqual(sends.map((p) => [p.tweetId, p.text, p.isReply, p.sourceTimeline, p.replyToHandles]).sort(), [
+      [completion, "Fixture primary post", false, "profile", []],
+      ["2134413765903069225", "Fixture reply", true, "with_replies", ["@someone"]],
+    ]);
+    assert.equal(sends.find((p) => p.tweetId === completion)?.tweetCreatedAt, "2026-12-19T22:21:11.938Z");
+  } finally {
+    await context.close();
+    rmSync(profile, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 });
+  }
+});

@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const SELECTOR_VERSION = "v1.14-current-timeline-diagnostics";
+  const SELECTOR_VERSION = "v1.15-x-dual-layout";
   const SESSION_KEY = "tibo_session_id";
   const SESSION_STARTED_AT_KEY = "tibo_session_started_at";
   const SESSION_STARTED_ID_KEY = "tibo_session_started_for_id";
@@ -821,6 +821,12 @@
       }
     });
 
+    if (maskPostText && TiboMonitorScan.isNewArticle(article)) {
+      // New markup lacks legacy text/name IDs. Drop the whole snapshot rather than
+      // persisting text that a future X variant may put outside the current selectors.
+      clone.textContent = "[POST_TEXT_MASKED]";
+      return clone.outerHTML;
+    }
     if (maskPostText) {
       clone.querySelectorAll('[data-testid="tweetText"]').forEach((element) => {
         element.textContent = "[POST_TEXT_MASKED]";
@@ -898,52 +904,41 @@
     const sourceTimeline = getSourceTimeline();
 
     try {
-      tweetArticles = Array.from(document.querySelectorAll('article[data-testid="tweet"]'));
+      tweetArticles = TiboMonitorScan.getTimelineArticles(document);
 
       for (const article of tweetArticles) {
-        const timeEl = article.querySelector("time");
-        const textEl = article.querySelector('div[data-testid="tweetText"]');
+        const post = TiboMonitorScan.readTimelinePost(article, Date.parse(scanTimestamp));
+        const { datetime, tweetId } = post;
         const tweetTextState = TiboMonitorScan.getTweetTextState(article);
         const translated = isTranslatedTweet(article);
-        const linkEl = timeEl?.closest('a[href*="/status/"]');
-        const href = linkEl?.getAttribute("href") || "";
-        const match = href.match(/\/thsottiaux\/status\/(\d+)/i);
-        const datetime = timeEl?.getAttribute("datetime") || "";
         const hasValidDatetime = Boolean(datetime && !Number.isNaN(new Date(datetime).getTime()));
         const text = tweetTextState.text;
         const hasNonEmptyTweetText = text.trim().length > 0;
 
         const record = {
-          hasTime: Boolean(timeEl),
-          hasTweetText: Boolean(textEl),
+          hasTime: post.hasTime,
+          hasTweetText: post.hasText,
           hasNonEmptyTweetText,
-          hasMatchingTiboStatus: Boolean(match),
+          hasMatchingTiboStatus: Boolean(tweetId),
           isTranslated: translated,
           hasValidDatetime,
           isParseSuccess: false,
         };
         records.push(record);
 
-        if (!timeEl) continue;
-
-        // Canonical permalink: Must be closest status link anchored to timeEl
-        if (!linkEl || !textEl) continue;
-        if (!datetime) continue;
-
-        // Strict URL check: Must belong to @thsottiaux
-        if (!match) continue;
+        if (!post.hasTime || !post.hasText || !datetime || !tweetId) continue;
 
         if (!hasValidDatetime) continue;
 
         // Translation is checked after the safe DOM counters are collected.
         if (translated) {
           lastScanError = "translated_text_detected";
-          console.warn(`[Tibo Extension] Translated text detected for ${match[1]}. Skipping.`);
+          console.warn(`[Tibo Extension] Translated text detected for ${tweetId}. Skipping.`);
           continue;
         }
 
         if (tweetTextState.needsExpansion) {
-          requestTweetTextExpansion(match[1], tweetTextState.expandControl);
+          requestTweetTextExpansion(tweetId, tweetTextState.expandControl);
           continue;
         }
 
@@ -954,7 +949,6 @@
         // A valid DOM parse is useful even when the webhook deduplicator skips the tweet.
         record.isParseSuccess = true;
 
-        const tweetId = match[1];
         const createdAt = new Date(datetime).toISOString();
 
         newestParsedTweet = TiboMonitorScan.selectNewestParsedTweet(newestParsedTweet, {

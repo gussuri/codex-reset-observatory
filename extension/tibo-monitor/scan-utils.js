@@ -153,6 +153,96 @@
     };
   }
 
+  const NEW_ARTICLE = 'article[role="none"]';
+  const NEW_QUOTE = '[data-slot="embedded-tweet-frame"]';
+  const NEW_BODY = 'div[dir="auto"][lang]';
+  const NEW_HEADER = '[class~="@container/post"]';
+  const SNOWFLAKE_EPOCH_MS = 1288834974657n;
+
+  function isNewArticle(article) {
+    return article?.matches?.(NEW_ARTICLE) === true
+      && !article.matches('article[data-testid="tweet"]');
+  }
+
+  function getTimelineArticles(root) {
+    return Array.from(root.querySelectorAll('article[data-testid="tweet"], main article[role="none"]'))
+      .filter((article) => !article.parentElement?.closest('article') && !article.closest?.(NEW_QUOTE));
+  }
+
+  function newOwnElements(article, selector) {
+    return Array.from(article.querySelectorAll(selector)).filter((el) =>
+      el.closest("article") === article && !el.parentElement?.closest(NEW_QUOTE));
+  }
+
+  function getNewPostHeader(article) {
+    const headers = newOwnElements(article, NEW_HEADER);
+    return headers.length === 1 ? headers[0] : null;
+  }
+
+  function getNewPostFields(article) {
+    const header = getNewPostHeader(article);
+    const candidates = Array.from(header?.querySelectorAll('a[data-base-ui-tooltip-trigger][href]') || []);
+    const links = candidates.filter((link) => extractQuoteTweetUrl(link.getAttribute("href")));
+    if (links.length !== 1) return {};
+    const link = links[0];
+    const parsed = extractQuoteTweetUrl(link.getAttribute("href"));
+    const ownHandleLink = Array.from(header.querySelectorAll('a[href]')).some((author) =>
+      extractHandleFromHref(author.getAttribute("href"))?.toLowerCase() === parsed.handle.toLowerCase()
+      && author.textContent.trim().toLowerCase() === parsed.handle.toLowerCase());
+    if (!ownHandleLink) return {};
+
+    return {
+      tweetId: parsed.url.split("/status/")[1],
+      tweetUrl: parsed.url,
+      authorHandle: parsed.handle,
+      link,
+    };
+  }
+
+  function getNewBodyElement(article) {
+    const body = getNewPostHeader(article)?.nextElementSibling;
+    return body?.matches(NEW_BODY) && body.closest("article") === article
+      && !body.closest('[hidden], [aria-hidden="true"]') && body.getClientRects().length > 0
+      ? body : null;
+  }
+
+  function resolveSnowflakeTimestamp(id, now) {
+    // X published this 64-bit ID layout in twitter-archive/snowflake (snowflake-2010).
+    // Decode the public permalink, never the rounded relative time or the local scan clock.
+    if (!/^\d{17,19}$/.test(id || "")) return "";
+    const value = BigInt(id);
+    if (value >= (1n << 63n)) return "";
+    const timestamp = Number((value >> 22n) + SNOWFLAKE_EPOCH_MS);
+    if (timestamp > now + 5 * 60_000) return "";
+    return new Date(timestamp).toISOString();
+  }
+
+  function readTimelinePost(article, now = Date.now()) {
+    if (isNewArticle(article)) {
+      const fields = getNewPostFields(article);
+      const isTibo = fields.authorHandle?.toLowerCase() === "@thsottiaux";
+      const time = fields.link?.querySelector("time[datetime]");
+      const datetime = time
+        ? (time.getAttribute("datetime") || "")
+        : resolveSnowflakeTimestamp(fields.tweetId, now);
+      return {
+        tweetId: isTibo ? fields.tweetId : null,
+        datetime,
+        hasTime: Boolean(fields.link),
+        hasText: Boolean(getNewBodyElement(article)),
+      };
+    }
+    const time = article.querySelector("time");
+    const link = time?.closest('a[href*="/status/"]');
+    const status = extractQuoteTweetUrl(link?.getAttribute("href"));
+    return {
+      tweetId: status?.handle.toLowerCase() === "@thsottiaux" ? status.url.split("/status/")[1] : null,
+      datetime: time?.getAttribute("datetime") || "",
+      hasTime: Boolean(time),
+      hasText: Boolean(article.querySelector('div[data-testid="tweetText"]')),
+    };
+  }
+
   function getReplyMarker(article) {
     if (!article || typeof article.querySelector !== "function") return null;
     const selectors = [
@@ -188,7 +278,8 @@
     if (typeof href !== "string" || href.length === 0) return null;
     try {
       const url = new URL(href, "https://x.com");
-      if (url.protocol !== "https:" || !/^(x|twitter)\.com$/i.test(url.hostname)) return null;
+      if (url.protocol !== "https:" || !/^(x|twitter)\.com$/i.test(url.hostname)
+        || url.username || url.password || url.port) return null;
       const match = url.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)\/?$/i);
       if (!match) return null;
       return {
@@ -218,6 +309,20 @@
   }
 
   function extractQuoteMetadata(article) {
+    if (isNewArticle(article)) {
+      const frames = newOwnElements(article, NEW_QUOTE);
+      if (frames.length !== 1) return emptyQuoteMetadata();
+      const frame = frames[0];
+      const parsed = extractQuoteTweetUrl(frame.getAttribute("data-href"));
+      const quotedBodies = Array.from(frame.querySelectorAll(`article ${NEW_BODY}`))
+        .filter((el) => el.closest(NEW_QUOTE) === frame && el.closest("article") !== article);
+      return {
+        isQuote: true,
+        quoteContextText: quotedBodies.length === 1 ? (quotedBodies[0].innerText.trim().slice(0, 1000) || null) : null,
+        quoteTweetUrl: parsed?.url ?? null,
+        quoteAuthorHandle: parsed?.handle ?? null,
+      };
+    }
     const marker = getQuoteMarker(article);
     if (!marker) {
       return {
@@ -378,6 +483,16 @@
   }
 
   function getTweetTextState(article) {
+    if (isNewArticle(article)) {
+      const body = getNewBodyElement(article);
+      const control = Array.from(body?.querySelectorAll('button, [role="button"]') || []).find((el) =>
+        READ_MORE_LABEL_PATTERN.test(String(el.innerText || el.getAttribute("aria-label") || "").trim()));
+      return {
+        text: String(body?.innerText || ""),
+        needsExpansion: Boolean(control),
+        expandControl: control || null,
+      };
+    }
     let textElement = getOwnedElements(article, '[data-testid="tweetText"]')[0] || null;
     if (!textElement && typeof article?.querySelector === "function") {
       const candidate = article.querySelector('[data-testid="tweetText"]');
@@ -395,6 +510,7 @@
   }
 
   function getDisplayedAuthorHandle(article) {
+    if (isNewArticle(article)) return getNewPostFields(article).authorHandle || null;
     if (!article || typeof article.querySelectorAll !== "function") return null;
     const userNames = getOwnedElements(article, '[data-testid="User-Name"]');
     const handles = [];
@@ -410,6 +526,10 @@
   }
 
   function getTweetIdentity(article) {
+    if (isNewArticle(article)) {
+      const { tweetId, tweetUrl, authorHandle } = getNewPostFields(article);
+      return tweetId ? { tweetId, tweetUrl, authorHandle } : null;
+    }
     if (!article || typeof article.querySelectorAll !== "function") return null;
     const authorHandle = getDisplayedAuthorHandle(article);
     if (!authorHandle) return null;
@@ -541,6 +661,12 @@
     }
     const marker = getReplyMarker(article);
     if (!marker) {
+      if (isNewArticle(article) && options?.sourceTimeline === "with_replies") {
+        // The new Replies feed mixes standalone posts and replies. Until X
+        // supplies a verified relationship, let the profile feed handle
+        // standalone posts, rather than emitting an unverified top-level notice.
+        return { isReply: false, needsRetry: true, ...quoteMetadata };
+      }
       const sourceTimeline = typeof options === "string" ? options : options?.sourceTimeline;
       if (sourceTimeline === "with_replies" || sourceTimeline === "profile") {
         const siblingMetadata = resolveSiblingReplyMetadata(article);
@@ -823,6 +949,9 @@
   }
 
   global.TiboMonitorScan = {
+    getTimelineArticles,
+    readTimelinePost,
+    isNewArticle,
     selectNewestParsedTweet,
     getTimelineSource,
     isTiboStatusUrl,
