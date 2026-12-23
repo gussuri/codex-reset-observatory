@@ -305,7 +305,7 @@ test("the count-change marker cannot invent a grant without a numeric increase",
   );
 });
 
-test("a count decrease without a trusted grant timestamp fails open for an unexpected recovery", () => {
+test("a count decrease without a trusted grant timestamp requires official evidence", () => {
   const decision = evaluateCodexUsageRecovery(
     snapshot(1, { observedAt: "2026-08-26T01:10:00.000Z", resetsAt: 1_788_000_000 }),
     snapshot(0, { usedPercent: 0 }),
@@ -313,7 +313,7 @@ test("a count decrease without a trusted grant timestamp fails open for an unexp
   );
 
   assert.equal(decision.kind, "recovery");
-  assert.equal(decision.isPersonalReset, false);
+  assert.equal(decision.isPersonalReset, true);
 });
 
 test("a clear 1 to 0 decrease within the trusted window keeps personal-reset suppression", () => {

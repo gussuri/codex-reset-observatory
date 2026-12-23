@@ -213,7 +213,7 @@ describe("Usage Monitor Standalone Reset Detection Protocol", () => {
     assert.equal(decision.kind, "no_recovery");
   });
 
-  it("8. 自然失効付近 + unexpected weekly recovery -> random履歴を握り潰さない (fail open)", () => {
+  it("8. late BANKED decrease and recovery require independent official evidence", () => {
     const grantAt = "2026-07-26T00:00:00.000Z"; // 31 days ago (around ~30d expiration)
     const prev = makeBaseSnapshot({
       bankedResetAvailableCount: 1,
@@ -229,7 +229,13 @@ describe("Usage Monitor Standalone Reset Detection Protocol", () => {
 
     const decision = evaluateCodexUsageRecovery(prev, curr, { lastBankedGrantAt: grantAt });
     assert.equal(decision.kind, "recovery");
-    assert.equal(decision.isPersonalReset, false); // Fail-open: published!
+    assert.equal(decision.isPersonalReset, true); // Ambiguous: keep private.
+    const teaser=evaluateCodexUsageRecovery(prev,curr,{lastBankedGrantAt:grantAt,activeResetEvidence:true});
+    assert.equal(teaser.kind,"recovery");
+    assert.equal(teaser.isPersonalReset,true);
+    const official=evaluateCodexUsageRecovery(prev,curr,{lastBankedGrantAt:grantAt,activeOfficialNotice:true});
+    assert.equal(official.kind,"recovery");
+    assert.equal(official.isPersonalReset,false);
   });
 
   it("9. banked count unavailable + unexpected weekly recovery -> 即公開", () => {

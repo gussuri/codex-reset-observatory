@@ -2124,7 +2124,8 @@ test("non-regular recovery beyond five minutes does not write regular history", 
   }
 });
 
-test("personal banked reset consumption records observation and updates state but suppresses public random reset estimate", async () => {
+for (const grantAt of ["2026-08-01T00:00:00.000Z", "2026-07-15T00:00:00.000Z"]) {
+test(`personal or ambiguous banked reset consumption (grant ${grantAt}) suppresses public random reset estimate`, async () => {
   const restore = withEnvironment({
     CODEX_USAGE_MONITOR_SECRET: "monitor-secret",
     SUPABASE_URL: "https://example.supabase.co",
@@ -2158,7 +2159,7 @@ test("personal banked reset consumption records observation and updates state bu
         resets_at: 1787000000,
         coverage_started_at: "2026-08-10T00:00:00.000Z",
         banked_reset_available_count: 1,
-        last_banked_grant_at: "2026-08-01T00:00:00.000Z",
+        last_banked_grant_at: grantAt,
         updated_at: "2026-08-11T00:00:01.000Z",
       }), { status: 200 });
     }
@@ -2219,7 +2220,7 @@ test("personal banked reset consumption records observation and updates state bu
     const stateWrite = getAtomicPlanPart(requests, "state");
     assert.ok(stateWrite, "State should be updated");
     assert.equal(stateWrite?.banked_reset_available_count, 0);
-    assert.equal(stateWrite?.last_banked_grant_at, "2026-08-01T00:00:00.000Z");
+    assert.equal(stateWrite?.last_banked_grant_at, grantAt);
 
     // 3. CRITICAL: NO public reset execution estimate is created!
     assert.equal(getAtomicPlanFromRequests(requests).execution_estimate, undefined,
@@ -2229,6 +2230,8 @@ test("personal banked reset consumption records observation and updates state bu
     restore();
   }
 });
+
+}
 
 async function assertEstimateWriteFailureDoesNotAdvanceState(mode: "standalone" | "teaser") {
   const restore = withEnvironment({

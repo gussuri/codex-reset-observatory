@@ -434,16 +434,18 @@ export function isCodexUsageAuthorizationValid(
 
 export const BANKED_RESET_SAFE_CONSUMPTION_MAX_DAYS = 20;
 
+function hasExplicitBankedCountDecrease(previous:CodexUsageSnapshot,current:CodexUsageSnapshot):boolean {
+  return typeof previous.bankedResetAvailableCount === "number" &&
+    typeof current.bankedResetAvailableCount === "number" &&
+    current.bankedResetAvailableCount < previous.bankedResetAvailableCount;
+}
+
 export function isExplicitBankedResetConsumption(
   previous: CodexUsageSnapshot,
   current: CodexUsageSnapshot,
   lastBankedGrantAt?: string | null,
 ): boolean {
-  if (
-    typeof previous.bankedResetAvailableCount === "number" &&
-    typeof current.bankedResetAvailableCount === "number" &&
-    current.bankedResetAvailableCount < previous.bankedResetAvailableCount
-  ) {
+  if (hasExplicitBankedCountDecrease(previous,current)) {
     if (lastBankedGrantAt) {
       const grantTime = Date.parse(lastBankedGrantAt);
       const currentTime = Date.parse(current.observedAt);
@@ -453,11 +455,11 @@ export function isExplicitBankedResetConsumption(
         if (daysSinceGrant >= 0 && daysSinceGrant <= BANKED_RESET_SAFE_CONSUMPTION_MAX_DAYS) {
           return true;
         }
-        // If near ~30 days expiration or older, fail-open (not definitely personal consumption)
+        // Expiration is possible; this is not definitive personal consumption.
         return false;
       }
     }
-    // If no grant date is known and count dropped clearly, check if option specifies
+    // No known grant date: the decrease is ambiguous, not definitive.
     return false;
   }
   return false;
@@ -506,7 +508,12 @@ export function evaluateCodexUsageRecovery(
 
   const isPersonalReset =
     options.isExplicitPersonalReset === true ||
-    isExplicitBankedResetConsumption(previous, current, options.lastBankedGrantAt);
+    isExplicitBankedResetConsumption(previous, current, options.lastBankedGrantAt) ||
+    // A simultaneous numeric count decrease is unsafe public evidence even
+    // after the trusted grant window. Only an independent official reset
+    // signal (not a teaser) can corroborate an ambiguous non-regular recovery.
+    (hasExplicitBankedCountDecrease(previous,current) &&
+      !(options.activeOfficialNotice === true && !nearRegularSchedule));
 
   return {
     kind: "recovery",

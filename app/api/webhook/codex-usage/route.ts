@@ -503,7 +503,7 @@ function createRecoveryObservation(
   matchingTibo: MatchingTiboResult,
   now: Date,
 ) {
-  const confirmedAt = matchingTibo.tweetId ? now.toISOString() : null;
+  const confirmedAt = !decision.isPersonalReset && matchingTibo.tweetId ? now.toISOString() : null;
   return {
     sourceKey: CODEX_USAGE_SOURCE_KEY,
     observedAt: decision.current.observedAt,
@@ -521,7 +521,7 @@ function createRecoveryObservation(
       : matchingTibo.tweetId
         ? "confirmed" as const
         : "observed" as const,
-    matchedTiboTweetId: matchingTibo.tweetId,
+    matchedTiboTweetId: decision.isPersonalReset ? null : matchingTibo.tweetId,
     confirmedAt,
   };
 }
@@ -751,7 +751,7 @@ async function processCodexUsageSnapshot(
           now,
         )
       : undefined;
-    const regularReset = uncorroborated.kind === "recovery" && uncorroborated.nearRegularSchedule
+    const regularReset = uncorroborated.kind === "recovery" && !uncorroborated.isPersonalReset && uncorroborated.nearRegularSchedule
       ? {
           scheduledAt: new Date(uncorroborated.previous.resetsAt * 1000).toISOString(),
           completedAt: snapshot.observedAt,
@@ -778,10 +778,11 @@ async function processCodexUsageSnapshot(
     await invalidateBankedProjection();
     return recoveryResponse(hasBankedObservation
       ? bankedResponseStatus()
-      : fallbackObservation ? "recovery_observed_unconfirmed" : "notice_lookup_deferred");
+      : fallbackObservation?.status === "rejected" ? "personal_reset"
+        : fallbackObservation ? "recovery_observed_unconfirmed" : "notice_lookup_deferred");
   }
 
-  const decision = evaluateCodexUsageRecovery(previousResult.row, snapshot, {
+  let decision = evaluateCodexUsageRecovery(previousResult.row, snapshot, {
     activeOfficialNotice: recoveryNotice.active,
     activeResetEvidence: recoveryNotice.active || Boolean(recoveryNotice.teaserSignal),
     lastBankedGrantAt,
@@ -810,6 +811,18 @@ async function processCodexUsageSnapshot(
         snapshot.observedAt,
         USAGE_TIBO_MATCH_WINDOW_MS,
       );
+  // An already formal execution report is independent evidence for ambiguous
+  // late credit loss. Do not use a promotion candidate: it would rely on the
+  // same ambiguous account recovery to prove a global reset.
+  if(decision.isPersonalReset && matchingTibo.tweetId && !matchingTibo.needsPromotion && !matchingTibo.error){
+    const corroborated=evaluateCodexUsageRecovery(previousResult.row,snapshot,{
+      activeOfficialNotice:true,activeResetEvidence:true,lastBankedGrantAt,
+    });
+    if(corroborated.kind==="recovery")decision=corroborated;
+  }
+  if(matchingTibo.error && decision.isPersonalReset){
+    matchingTibo={tweetId:null,tweetCreatedAt:null,tweetUrl:null,text:null,needsPromotion:false,confidence:null,error:null};
+  }
   if (matchingTibo.error) {
     console.warn("[Codex usage] Tibo match lookup failed", { reason: "database_error" });
     if (!hasBankedObservation) {
