@@ -23,6 +23,7 @@ import {
   type SurvivalConditionedHazard,
 } from "../lib/radar/survivalConditionedProbability";
 import { applyOddsMultiplier } from "../lib/radar/shadowProbability";
+import { getLocalRadarData } from "../lib/radar";
 import {
   applyTimedTeaserProbabilityReallocationFromAudit,
   type TimedTeaserReallocationAudit,
@@ -418,4 +419,42 @@ test("adaptive regime survival v3 preserves support gate, official notice preced
   }, teaserAudit).predictions;
   assert.deepEqual(result.predictions, expected);
   assert.equal(result.audit.timedTeaserApplied, true);
+});
+
+// Updated operator policy applies only to ordinary, untimed teasers.
+test("ordinary untimed teaser lifts V3 to 50/70, fades, and expires", () => {
+  const staticHistory = frozenSupportShapeSurvivalStaticHistory();
+  const evaluate = (age: number, strength: "strong" | "weak", laterReset = false, beforeAdoption = false) => {
+    const created = beforeAdoption ? new Date("2026-12-24T13:40:00.000Z") : new Date("2026-12-24T14:00:00.000Z");
+    const now = new Date(created.getTime() + age * HOUR_MS);
+    const signal = {
+      tweet_id: "untimed-floor-test", signal_type: "teaser" as const,
+      text: "Reset button soon.", tweet_url: "https://x.com/thsottiaux/status/untimed-floor-test",
+      tweet_created_at: created.toISOString(), expires_at: new Date(created.getTime() + 24 * HOUR_MS).toISOString(),
+      confidence: 0.9, verification_status: "confirmed" as const, teaser_strength: strength, is_reply: false,
+    };
+    const data = getLocalRadarData({ calculationNow: now, activeTiboSignals: age < 24 ? [signal] : [], recentTiboSignals: [signal] });
+    const resetAt = new Date(created.getTime() + HOUR_MS).toISOString();
+    const history = laterReset ? [...staticHistory, { ...staticHistory.at(-1)!, id: "later-reset", completed_at: resetAt, closed_at: resetAt }] : staticHistory;
+    const base = calculateSurvivalConditionedProbability(data, { now, activeOfficialNotice: null, staticHistory: history });
+    const result = calculateAdaptiveRegimeSurvivalV3Probability(base);
+    const m = base.survival.ordinarySignalMultipliers.combinedAfterCap;
+    const ordinary24 = applyOddsMultiplier(result.baseline.probability24h, m.probability24h);
+    const ordinary48 = applyOddsMultiplier(result.baseline.probability48h, m.probability48h);
+    return { result, ordinary24, ordinary48 };
+  };
+  for (const age of [1, 13, 24]) {
+    const { result, ordinary24, ordinary48 } = evaluate(age, "strong");
+    assert.equal(result.predictions.probability24h, Math.max(ordinary24, 0.5));
+    assert.equal(result.predictions.probability48h, Math.max(ordinary48, 0.7));
+    assert.ok(result.predictions.probability12h <= result.predictions.probability24h);
+    assert.ok(result.predictions.probability48h <= result.predictions.probability72h);
+  }
+  const fading = evaluate(36, "strong");
+  assert.equal(fading.result.predictions.probability24h, fading.ordinary24 + Math.max(0, 0.5 - fading.ordinary24) / 2);
+  assert.equal(fading.result.predictions.probability48h, fading.ordinary48 + Math.max(0, 0.7 - fading.ordinary48) / 2);
+  for (const x of [evaluate(48, "strong"), evaluate(13, "weak"), evaluate(13, "strong", true), evaluate(0.1, "strong", false, true)]) {
+    assert.equal(x.result.predictions.probability24h, x.ordinary24);
+    assert.equal(x.result.predictions.probability48h, x.ordinary48);
+  }
 });

@@ -72,8 +72,11 @@ export const TEASER_TIMING_POLICY_VERSION = "teaser-window-overlap-v4";
 // Prospective read-side policy: keep historical forecasts unchanged.
 export const UNTIMED_TEASER_BOOST_ADOPTION_AT = "2026-12-24T13:40:00.000Z";
 export const UNTIMED_TEASER_BOOST_POLICY_VERSION = "untimed-teaser-full24-decay48-v1";
+export const UNTIMED_TEASER_FLOOR_ADOPTION_AT = "2026-12-24T14:00:00.000Z";
+export const UNTIMED_TEASER_FLOOR_POLICY_VERSION = "untimed-teaser-floor50-70-v2";
 
 export function getUntimedTeaserBoostPolicyVersion(now: Date) {
+  if (now.getTime() >= Date.parse(UNTIMED_TEASER_FLOOR_ADOPTION_AT)) return UNTIMED_TEASER_FLOOR_POLICY_VERSION;
   return now.getTime() >= Date.parse(UNTIMED_TEASER_BOOST_ADOPTION_AT)
     ? UNTIMED_TEASER_BOOST_POLICY_VERSION : null;
 }
@@ -716,6 +719,38 @@ function getEligibleFormalTeaserSignals(
         ),
     );
   });
+}
+
+/** Only eligible strong primary untimed teasers receive the prospective floor. */
+export function getUntimedTeaserFloorCoverage(
+  data: RadarData | null,
+  now: Date,
+  latestResetTime: number | null,
+  canonicalHistoryContext?: CanonicalResetHistoryContext,
+): number {
+  if (getUntimedTeaserBoostPolicyVersion(now) !== UNTIMED_TEASER_FLOOR_POLICY_VERSION) return 0;
+  return Math.max(0, ...getEligibleFormalTeaserSignals(data, now, latestResetTime, null, canonicalHistoryContext)
+    .filter(signal => isUntimedFormalTeaser(signal) && getEffectiveTeaserStrength(signal) === "strong")
+    .map(signal => getUntimedFormalTeaserCoverage(signal.tweet_created_at, now)));
+}
+
+/** Interpolate the additional uplift, never lower an existing horizon. */
+export function applyUntimedTeaserFloor(
+  horizons: ShadowProbabilityHorizons,
+  coverage: number = 0,
+): ShadowProbabilityHorizons {
+  if (!(coverage > 0)) return horizons;
+  const weight = clamp01(coverage);
+  const probability24h = horizons.probability24h + weight * Math.max(0, 0.5 - horizons.probability24h);
+  const probability48h = Math.max(probability24h, horizons.probability48h + weight * Math.max(0, 0.7 - horizons.probability48h));
+  return {
+    probability12h: probability24h > horizons.probability24h
+      ? Math.max(horizons.probability12h, derive12hFrom24hProbability(probability24h)) : horizons.probability12h,
+    probability24h,
+    probability48h,
+    probability72h: probability48h > horizons.probability48h
+      ? Math.max(horizons.probability72h, derive72hFrom48hProbability(probability48h)) : horizons.probability72h,
+  };
 }
 
 function getTeaserTimingCoverage(

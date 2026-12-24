@@ -18,7 +18,7 @@ import {
   SURVIVAL_CONDITIONED_MODEL_VERSION,
   TIMED_TEASER_REALLOCATION_POLICY_VERSION,
 } from "@/data/shadowProbabilityConfig";
-import { applyOddsMultiplier, getUntimedTeaserBoostPolicyVersion, type ShadowProbabilityHorizons } from "./shadowProbability";
+import { applyOddsMultiplier, applyUntimedTeaserFloor, getUntimedTeaserBoostPolicyVersion, type ShadowProbabilityHorizons } from "./shadowProbability";
 import {
   getSurvivalConditionedHazardDiagnosticsAtAge,
   isValidSurvivalConditionedPrediction,
@@ -90,6 +90,7 @@ export type AdaptiveRegimeSurvivalAudit = {
   ordinaryMultiplier48h: number;
   ordinarySignalsAppliedOnce: true;
   untimedTeaserBoostPolicyVersion?: string;
+  untimedTeaserFloorCoverage?: number;
   timedTeaserPolicyVersion: typeof TIMED_TEASER_REALLOCATION_POLICY_VERSION;
   timedTeaserApplied: boolean;
   officialNoticeOverride: boolean;
@@ -649,6 +650,7 @@ function buildCommonAuditFields(
     ordinaryMultiplier48h: base.survival.ordinarySignalMultipliers.combinedAfterCap.probability48h,
     ordinarySignalsAppliedOnce: true as const,
     ...(getUntimedTeaserBoostPolicyVersion(new Date(base.calculatedAt)) ? { untimedTeaserBoostPolicyVersion: getUntimedTeaserBoostPolicyVersion(new Date(base.calculatedAt))! } : {}),
+    ...(base.survival.untimedTeaserFloorCoverage ? { untimedTeaserFloorCoverage: base.survival.untimedTeaserFloorCoverage } : {}),
     timedTeaserPolicyVersion: TIMED_TEASER_REALLOCATION_POLICY_VERSION,
     timedTeaserApplied: options.timedTeaserApplied,
     officialNoticeOverride: base.officialNoticeOverride.active,
@@ -694,7 +696,7 @@ function computeAdaptiveRegimeCore(
     base.survival.timedTeaserReallocation,
   );
   const official = base.officialNoticeOverride;
-  let predictions = teaser.predictions;
+  let predictions = applyUntimedTeaserFloor(teaser.predictions, teaser.audit?.applied ? 0 : base.survival.untimedTeaserFloorCoverage);
   if (official.active) {
     const values = [
       official.probability12h,

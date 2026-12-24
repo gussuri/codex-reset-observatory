@@ -31,6 +31,8 @@ import {
 import {
   applyOddsMultiplier,
   applyOfficialNoticeTimingPolicy,
+  applyUntimedTeaserFloor,
+  getUntimedTeaserFloorCoverage,
   type ShadowProbabilityHorizons,
   type ShadowProbabilityOptions,
   type ShadowSignalMultipliers,
@@ -141,6 +143,7 @@ export type SurvivalConditionedAudit = {
   officialNoticeTimingPolicyVersion: string;
   timedTeaserPolicyVersion: typeof TIMED_TEASER_REALLOCATION_POLICY_VERSION;
   timedTeaserReallocation: TimedTeaserReallocationAudit | null;
+  untimedTeaserFloorCoverage?: number;
   fallbackUsed: boolean;
   fallbackReason: string | null;
   freezeAt: typeof SURVIVAL_CONDITIONED_FREEZE_AT;
@@ -595,7 +598,10 @@ export function calculateSurvivalConditionedProbability(
     timedTeaserCandidate,
     now,
   );
-  const predictions = noticeHorizons ?? timedTeaserResult.predictions;
+  const untimedTeaserFloorCoverage = noticeHorizons || timedTeaserResult.audit.applied ? 0 : getUntimedTeaserFloorCoverage(
+    ordinarySignalData, now, latestRecoveryResetAt ? Date.parse(latestRecoveryResetAt) : null, options.canonicalHistoryContext,
+  );
+  const predictions = noticeHorizons ?? applyUntimedTeaserFloor(timedTeaserResult.predictions, untimedTeaserFloorCoverage);
   const currentDiagnostics = getSurvivalConditionedHazardDiagnosticsAtAge(hazard, randomElapsedHours);
   const confidence = makeConfidence(hazard, noticeHorizons !== null);
   const warnings = [
@@ -650,6 +656,7 @@ export function calculateSurvivalConditionedProbability(
       timedTeaserReallocation: timedTeaserResult.audit.applied
         ? timedTeaserResult.audit
         : null,
+      ...(untimedTeaserFloorCoverage > 0 ? { untimedTeaserFloorCoverage } : {}),
       fallbackUsed: false,
       fallbackReason: null,
       freezeAt: SURVIVAL_CONDITIONED_FREEZE_AT,
