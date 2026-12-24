@@ -69,6 +69,35 @@ import {
 
 const HOUR_MS = 60 * 60 * 1000;
 export const TEASER_TIMING_POLICY_VERSION = "teaser-window-overlap-v4";
+// Prospective read-side policy: keep historical forecasts unchanged.
+export const UNTIMED_TEASER_BOOST_ADOPTION_AT = "2026-12-24T13:40:00.000Z";
+export const UNTIMED_TEASER_BOOST_POLICY_VERSION = "untimed-teaser-full24-decay48-v1";
+
+export function getUntimedTeaserBoostPolicyVersion(now: Date) {
+  return now.getTime() >= Date.parse(UNTIMED_TEASER_BOOST_ADOPTION_AT)
+    ? UNTIMED_TEASER_BOOST_POLICY_VERSION : null;
+}
+
+function getUntimedFormalTeaserCoverage(createdAt: string, now: Date) {
+  const age = (now.getTime() - Date.parse(createdAt)) / HOUR_MS;
+  if (!Number.isFinite(age) || age < 0) return 0;
+  return Math.max(0, Math.min(1, (48 - age) / 24));
+}
+
+function isUntimedFormalTeaser(signal: {
+  temporal_resolution_status?: string | null;
+  expected_start_at?: string | null;
+  expected_end_at?: string | null;
+}) {
+  return signal.temporal_resolution_status !== "resolved" &&
+    !signal.expected_start_at && !signal.expected_end_at;
+}
+function getFormalTeaserAgeCoverage(signal: Parameters<typeof isUntimedFormalTeaser>[0] & { tweet_created_at: string }, now: Date) {
+  return getUntimedTeaserBoostPolicyVersion(now) && isUntimedFormalTeaser(signal)
+    ? getUntimedFormalTeaserCoverage(signal.tweet_created_at, now)
+    : getTeaserDecayFactor(signal.tweet_created_at, now);
+}
+
 export const TIMED_FORMAL_TEASER_STRENGTH_MULTIPLIERS = {
   weak: { multiplier24h: 1.15, multiplier48h: 1.2 },
   strong: { multiplier24h: 1.6, multiplier48h: 1.6 },
@@ -638,12 +667,22 @@ function getEligibleFormalTeaserSignals(
     ? latestResetTime
     : Math.max(latestTiboResetTime, latestResetTime ?? Number.NEGATIVE_INFINITY);
 
-  return expandTiboSignalVariants(getTiboReadSideSignals(
+  const active = getTiboReadSideSignals(
     data,
     "probability",
     false,
     canonicalHistoryContext?.readSideProjection,
-  )).filter((signal) => {
+  );
+  // The stored active flag expires in 24h. Use recent primary untimed
+  // teasers for the second day, without broadening the timed/official path.
+  const recentUntimed = getUntimedTeaserBoostPolicyVersion(now)
+    ? getTiboReadSideSignals(data, "teaser", false, canonicalHistoryContext?.readSideProjection)
+        .filter((signal) => signal.signal_type === "teaser" &&
+          isUntimedFormalTeaser(signal) &&
+          getUntimedFormalTeaserCoverage(signal.tweet_created_at, now) > 0)
+    : [];
+  const signals = Array.from(new Map([...active, ...recentUntimed].map(signal => [signal.tweet_id, signal])).values());
+  return expandTiboSignalVariants(signals).filter((signal) => {
     const createdAt = getTimestamp(signal.tweet_created_at);
     const secondaryFollowsThisBoundary = doesSecondaryFutureSignalFollowBoundary(
       signal,
@@ -740,13 +779,13 @@ function getTimedFormalTeaserScores(
     Math.max(...dynamicTeasers.map((signal) => {
       const timingCoverage = getTeaserTimingCoverage(signal, now, 24);
       return timingCoverage === null
-        ? getTeaserDecayFactor(signal.tweet_created_at, now)
+        ? getFormalTeaserAgeCoverage(signal, now)
         : timingCoverage;
     })),
     Math.max(...dynamicTeasers.map((signal) => {
       const timingCoverage = getTeaserTimingCoverage(signal, now, 48);
       return timingCoverage === null
-        ? getTeaserDecayFactor(signal.tweet_created_at, now)
+        ? getFormalTeaserAgeCoverage(signal, now)
         : timingCoverage;
     })),
   );
@@ -799,7 +838,7 @@ function getTeaserScore(
   if (dynamicTeasers.length === 0) return 0;
   return clamp01(Math.max(
     ...dynamicTeasers.map((signal) =>
-      getTeaserDecayFactor(signal.tweet_created_at, now),
+      getFormalTeaserAgeCoverage(signal, now),
     ),
   ));
 }
@@ -972,28 +1011,30 @@ function getTeaserStrengthMultiplier(
     canonicalHistoryContext,
   );
   if (formalTeasers.length > 0) {
-    const timedFormalTeasers = formalTeasers
+    const strengthEligibleFormalTeasers = formalTeasers
       .map((signal) => ({
         signal,
         strength: getEffectiveTeaserStrength(signal),
       }))
       .filter(({ signal, strength }) =>
         (strength === "strong" || strength === "weak") &&
-        signal.temporal_resolution_status === "resolved" &&
-        Boolean(signal.expected_start_at) &&
-        Boolean(signal.expected_end_at)
+        ((signal.temporal_resolution_status === "resolved" &&
+          Boolean(signal.expected_start_at) && Boolean(signal.expected_end_at)) ||
+          (getUntimedTeaserBoostPolicyVersion(now) && isUntimedFormalTeaser(signal)))
       );
 
-    if (timedFormalTeasers.length === 0) {
-      // Untimed formal teasers keep the established formal-teaser slot only.
+    if (strengthEligibleFormalTeasers.length === 0) {
+      // Legacy untimed formal teasers retain only the ordinary teaser slot.
       return pair(1, 1);
     }
 
     const strengthMultiplierForHorizon = (horizonHours: 24 | 48) =>
       Math.max(
-        ...timedFormalTeasers.map(({ signal, strength }) => {
+        ...strengthEligibleFormalTeasers.map(({ signal, strength }) => {
           if (strength !== "strong" && strength !== "weak") return 1;
-          const timingCoverage = getTeaserTimingCoverage(signal, now, horizonHours);
+          const timingCoverage = getTeaserTimingCoverage(signal, now, horizonHours) ??
+            (getUntimedTeaserBoostPolicyVersion(now) && isUntimedFormalTeaser(signal)
+              ? getUntimedFormalTeaserCoverage(signal.tweet_created_at, now) : null);
           if (timingCoverage === null) return 1;
           const configured = TIMED_FORMAL_TEASER_STRENGTH_MULTIPLIERS[strength];
           const fullMultiplier = horizonHours === 24

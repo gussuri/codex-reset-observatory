@@ -235,3 +235,7 @@ At the scheduled boundary, the periods remain separate: historical V4 before B v
 ## Source of truth
 
 model constant、adoption timestamp、boundary status、mode、gate status、calibration training sourceの原値は`data/shadowProbabilityConfig.ts`が保持し、model identityとpublic deployment periodのcanonical inventoryは`data/probabilityModelRegistry.ts`です。runtimeの選択とfallbackは`lib/radar/publishedProbability.ts`、同一origin loggingは`lib/nextGenerationLogging.ts`、prospective reportの生成は`lib/radar/prospectivePublishedModelEvaluation.ts`が担います。この文書はそれらの意味と監査履歴を補足するもので、新しいDB schemaや公開DTOを追加しません。
+
+### Untimed teaser read-side policy (2026-12-24)
+
+From 2026-12-24 13:40 UTC, the operator-approved untimed teaser forecast policy `untimed-teaser-full24-decay48-v1` uses the same ordinary and strength odds multipliers as fully covered timed formal teasers for the first 24 hours from posting. The adjustment tapers linearly from 24 to 48 hours, even when the original active flag expires at 24 hours; only already-collected recent primary untimed teasers are considered. A subsequent reset, rejection or future creation time suppresses the boost. Timed, official and contextual reply handling is unchanged. Historical as-of calculations before the boundary and the underlying adaptive survival hazard remain unchanged. The policy is logged in the adaptive forecast audit; comparisons should distinguish forecasts under this new policy from older forecasts. This is an operator-selected policy, not a newly validated calibration.

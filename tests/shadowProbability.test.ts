@@ -886,3 +886,50 @@ test("untimed formal strong teaser does not receive the timed strength increment
   assert.equal(multipliers.teaserStrength.probability24h, 1);
   assert.equal(multipliers.teaserStrength.probability48h, 1);
 });
+
+test("untimed formal teasers use the full timed uplift for 24 hours and decay until 48", () => {
+  const created = new Date("2026-12-24T14:00:00.000Z");
+  const evaluate = (ageHours: number, strength: "strong" | "weak", laterReset = false) => {
+    const now = new Date(created.getTime() + ageHours * HOUR_MS);
+    const signal = {
+      tweet_id: "untimed-new-policy",
+      signal_type: "teaser" as const,
+      text: "Reset button soon.",
+      tweet_url: "https://x.com/thsottiaux/status/untimed-new-policy",
+      tweet_created_at: created.toISOString(),
+      expires_at: new Date(created.getTime() + 24 * HOUR_MS).toISOString(),
+      confidence: 0.9,
+      verification_status: "confirmed" as const,
+      teaser_strength: strength,
+      is_reply: false,
+    };
+    const data = getLocalRadarData({
+      calculationNow: now,
+      activeTiboSignals: ageHours < 24 ? [signal] : [],
+      recentTiboSignals: [signal],
+    });
+    const inputs = getShadowSignalInputs(data, now, getLocalSignalEvaluation(data, now), laterReset ? created.getTime() + HOUR_MS : null, null, true, []);
+    return calculateShadowSignalMultipliers(inputs);
+  };
+  for (const age of [0, 13, 24]) {
+    const result = evaluate(age, "strong");
+    assert.equal(result.teaser.probability24h, 1.8);
+    assert.equal(result.teaser.probability48h, 2.2);
+    assert.equal(result.teaserStrength.probability24h, 1.6);
+    assert.equal(result.teaserStrength.probability48h, 1.6);
+  }
+  const weak = evaluate(13, "weak");
+  assert.equal(weak.teaserStrength.probability24h, 1.15);
+  assert.equal(weak.teaserStrength.probability48h, 1.2);
+  const later = evaluate(36, "strong");
+  assert.equal(later.teaser.probability24h, 1.4);
+  assert.equal(later.teaser.probability48h, 1.6);
+  assert.equal(later.teaserStrength.probability24h, 1.3);
+  assert.equal(later.teaserStrength.probability48h, 1.3);
+  const expired = evaluate(48, "strong");
+  assert.equal(expired.teaser.probability24h, 1);
+  assert.equal(expired.teaserStrength.probability24h, 1);
+  const reset = evaluate(13, "strong", true);
+  assert.equal(reset.teaser.probability24h, 1);
+  assert.equal(reset.teaserStrength.probability24h, 1);
+});
