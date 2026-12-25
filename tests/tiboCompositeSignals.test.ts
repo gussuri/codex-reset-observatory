@@ -546,3 +546,23 @@ test("secondary-notice-backed estimate links history without leaking #secondary 
   );
   assert.match(routeSource, /NOTICE_COLUMNS\s*=[\s\S]*secondary_signal/);
 });
+
+test("a verified self-quote completion retains its independently stated second reset deadline", () => {
+  const now = new Date("2026-12-25T23:06:00.000Z");
+  const at = "2026-12-25T22:49:48.464Z";
+  const parent: ActiveTiboSignal = {
+    ...completedPost("2136595292728484104", "Mostly propagated. Second reset landing tomorrow by 4pm PST. Enjoy the holidays.", futureSignal("official_notice", {
+      teaserStrength: "none", confidence: 0.99, evidenceQuote: "Second reset landing tomorrow by 4pm PST.",
+      expiresAt: "2026-12-27T08:00:00.000Z",
+      temporal: {status: "resolved", version: "tibo-temporal-v10", timezone: "PST", confidence: 0.95, temporalKind: "relative_day", temporalPrecision: "range", temporalExpression: "tomorrow by 4pm PST", expectedStartAt: "2026-12-26T08:00:00.000Z", expectedEndAt: "2026-12-27T00:00:00.000Z", resolutionSource: "merged"},
+    }), at),
+    is_quote: true, quote_author_handle: "@thsottiaux", quote_context_text: "Reset lands before 1pm PST today. Hope you have a fabulous day.",
+    verification_status: "confirmed", classification_source: "manual", expires_at: "2026-12-27T08:00:00.000Z",
+  };
+  const data = getLocalRadarData({calculationNow: now, activeTiboSignals: [parent], recentTiboSignals: [parent], formalTiboResets: [parent as unknown as FormalTiboResetSignal], codexRecoveryObservations: monitorRecoveryObservationsFor([parent])});
+  assert.equal(getActiveOfficialNotice(data, null, now)?.id, "2136595292728484104#secondary");
+  assert.equal(toPublicRadarSnapshot(data, "en", {calculationNow: now}).latestTiboActivity?.classification, "official_notice");
+  const foreign = {...parent, quote_author_handle: "@someone_else"};
+  const foreignData = getLocalRadarData({calculationNow: now, activeTiboSignals: [foreign], recentTiboSignals: [foreign]});
+  assert.equal(getActiveOfficialNotice(foreignData, null, now), null);
+});

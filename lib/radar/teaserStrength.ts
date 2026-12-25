@@ -60,6 +60,7 @@ export type ResetTeaserSignal = {
   text?: string | null;
   teaser_strength?: TeaserStrength | null;
   ai_teaser_strength?: TeaserStrength | null;
+  ai_teaser_strength_evidence_quote?: string | null;
   signal_type?: string | null;
   confidence?: number | null;
   ai_confidence?: number | null;
@@ -253,6 +254,23 @@ function hasAuthorOwnedExplicitFutureResetReplyEvidence(
   return hasResolvedFutureWindow(signal, now);
 }
 
+// The secondary signal is projected from the author's own completion text.
+// A self-quote of the first reset must not suppress an independent, explicit
+// next-reset commitment. Ordinary quote-only notices remain excluded.
+function isExplicitSecondarySelfQuoteNotice(signal: ResetTeaserSignal) {
+  if (signal.is_secondary_future_signal !== true || signal.is_reply === true ||
+      !(isTiboHandle(signal.quote_author_handle) || isTiboHandle(signal.quote_tweet_url)) ||
+      signal.temporal_resolution_status !== "resolved") return false;
+  const evidence = signal.ai_teaser_strength_evidence_quote?.trim();
+  return Boolean(evidence && signal.text?.includes(evidence) &&
+    RESET_WORD_PATTERN.test(evidence) &&
+    (FUTURE_TIMING_PATTERN.test(evidence) || EXPLICIT_CLOCK_PATTERN.test(evidence)) &&
+    AFFIRMATIVE_FUTURE_COMMITMENT_PATTERN.test(evidence) &&
+    !UNCERTAIN_FUTURE_COMMITMENT_PATTERN.test(evidence) &&
+    !AUTHOR_OWNED_UNCOMMITTED_FUTURE_PATTERN.test(evidence) &&
+    !EXPLICIT_NEGATION_PATTERN.test(evidence));
+}
+
 function isOfficialNoticeEligible(
   signal: ResetTeaserSignal,
   ignoreConfidenceForDisplay: boolean,
@@ -260,7 +278,7 @@ function isOfficialNoticeEligible(
   if (isTiboUnscheduledOfficialNoticeEligible(signal)) return true;
   if (signal.signal_type !== "official_notice" ||
       signal.verification_status === "rejected" ||
-      signal.is_quote === true ||
+      (signal.is_quote === true && !isExplicitSecondarySelfQuoteNotice(signal)) ||
       (!ignoreConfidenceForDisplay && (
         typeof signal.confidence !== "number" ||
         !Number.isFinite(signal.confidence) ||
