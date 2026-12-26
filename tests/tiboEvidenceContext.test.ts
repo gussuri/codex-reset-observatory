@@ -108,3 +108,24 @@ test("mismatched authors and duplicate lookup rows are omitted without mixing te
   assert.equal(duplicate.omissions[0]?.reason, "duplicate_candidates");
   assert.doesNotMatch(formatTiboEvidenceInput(duplicate), /Verified source text/);
 });
+
+test("a rendered explicit self-quote notice supplies bounded source evidence when the first post was missed", async () => {
+  const id = "2136547424890200433", quotedText = "Reset lands before 1pm PST today. Hope you have a fabulous day.";
+  const root = post("2136595292728484104", "thsottiaux", "Mostly propagated. Second reset landing tomorrow by 4pm PST. Enjoy the holidays.", "2026-12-25T22:49:48.464Z", {
+    isQuote: true, quoteTweetUrl: statusUrl("thsottiaux", id), quoteAuthorHandle: "@thsottiaux", quoteContextText: quotedText,
+  });
+  for (const rows of [[], [post(id, "thsottiaux", quotedText, "2026-12-25T19:39:35.882Z", {isReply: true, replyContextText: "Merry Christmas"})]]) {
+    const result = await buildTiboEvidenceContext(root, async () => rows);
+    assert.equal(result.status, "complete");
+    assert.equal(result.relatedPosts[0]?.tweetId, id);
+    assert.equal(result.relatedPosts[0]?.createdAt, "2026-12-25T19:39:35.882Z");
+    assert.equal(result.relatedPosts[0]?.text, quotedText);
+    assert.deepEqual(result.edges, [{fromTweetId: root.tweetId, toTweetId: id, relation: "quote"}]);
+  }
+  for (const variant of [{...root, quoteAuthorHandle: "@someone", quoteTweetUrl: statusUrl("someone", id)}, {...root, quoteContextText: "No reset today."}, {...root, text: "Look at this"}]) {
+    const result = await buildTiboEvidenceContext(variant, async () => []);
+    assert.notEqual(result.status, "complete");
+  }
+  const rejected = await buildTiboEvidenceContext(root, async () => [post(id, "thsottiaux", quotedText, "2026-12-25T19:39:35.882Z", {verificationStatus: "rejected"})]);
+  assert.notEqual(rejected.status, "complete");
+});

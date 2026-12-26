@@ -964,3 +964,17 @@ test("historical reset followed by a future notice keeps only the future primary
   assert.equal(guarded.signalType, "official_notice");
   assert.equal(guarded.temporalDirection, "future");
 });
+
+test("a contextual completion self-quote keeps a separate explicit second-reset notice", () => {
+  const text = "Mostly propagated. Second reset landing tomorrow by 4pm PST. Enjoy the holidays.";
+  const result = {...geminiResult("reset_executed"), confidence: 0.98, temporalDirection: "completed_now" as const, evidenceQuote: "Mostly propagated", contextualResetAssessment: "same_global_reset" as const, contextualResetTweetId: "2136547424890200433"};
+  const supplied = {signalType: "official_notice" as const, teaserStrength: null, confidence: 0.97, evidenceQuote: "Second reset landing tomorrow by 4pm PST", reasonJa: "Next reset", temporalDirection: "future" as const};
+  for (const futureSignal of [supplied, undefined]) {
+    const guarded = applyTiboClassificationSafetyGuard(text, {...result, futureSignal}, {isQuote: true, futureSignalProvided: !!futureSignal});
+    assert.equal(guarded.signalType, "reset_executed");
+    assert.equal(guarded.futureSignal?.signalType, "official_notice");
+    assert.equal(guarded.futureSignal?.evidenceQuote, supplied.evidenceQuote);
+  }
+  const rejected = applyTiboClassificationSafetyGuard(text, {...result, contextualResetAssessment: "same_personal_reset", futureSignal: supplied}, {isQuote: true});
+  assert.equal(rejected.futureSignal, null);
+});

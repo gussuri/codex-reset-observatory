@@ -1,3 +1,5 @@
+import { getDirectResetNoticeEvidence, getTiboClassificationSafetyDecision, hasCurrentResetExecution } from "./classification";
+
 export type TiboEvidenceRelation = "reply" | "quote";
 
 export type TiboEvidencePost = {
@@ -358,6 +360,23 @@ export async function buildTiboEvidenceContext(
         continue;
       }
       const { tweetId, expectedAuthor, excerpt } = declaration;
+      // A rendered, self-authored quote of an independently explicit notice
+      // is sufficient context for the immediately following completion. It
+      // is not a fabricated standalone database post, nor a reply proof.
+      // Verify exact provenance and snowflake timing, and never substitute
+      // this excerpt for a conflicting, rejected or failed database lookup.
+      const rootedNoticeQuote = current.depth === 0 && relation === "quote" &&
+        current.post.isQuote === true && current.post.isReply !== true &&
+        current.node.authorHandle === "@thsottiaux" && expectedAuthor === "@thsottiaux" &&
+        /^\d{17,19}$/.test(tweetId) && typeof excerpt === "string" &&
+        !!getDirectResetNoticeEvidence(excerpt) &&
+        getTiboClassificationSafetyDecision(current.node.text, "reset_executed").signalType === "reset_executed" &&
+        (hasCurrentResetExecution(current.node.text) || /^(?:(?:mostly|fully|now|already)\s+)?propagated[.!](?:\s|$)/i.test(current.node.text.trim()));
+      const quoteTimestamp = rootedNoticeQuote ? Number((BigInt(tweetId) >> BigInt(22)) + BigInt(1288834974657)) : Number.NaN;
+      const quoteAge = Date.parse(current.node.createdAt) - quoteTimestamp;
+      const renderedNotice: TiboEvidencePost | null = rootedNoticeQuote && quoteAge > 0 && quoteAge <= 72 * 60 * 60 * 1000
+        ? {tweetId, tweetUrl: declaration.tweetUrl, text: excerpt!, createdAt: new Date(quoteTimestamp).toISOString(), verificationStatus: "auto_unverified"}
+        : null;
       if (tweetId === current.node.tweetId) {
         omit(current.node.tweetId, relation, "self_reference", tweetId);
         continue;
@@ -379,14 +398,18 @@ export async function buildTiboEvidenceContext(
           continue;
         }
         if (cached.rows.length === 0) {
-          omit(current.node.tweetId, relation, "not_found", tweetId);
-          continue;
+          if (!renderedNotice) {
+            omit(current.node.tweetId, relation, "not_found", tweetId);
+            continue;
+          }
+          candidate = renderedNotice;
+        } else {
+          if (cached.rows.length !== 1) {
+            omit(current.node.tweetId, relation, "duplicate_candidates", tweetId);
+            continue;
+          }
+          candidate = cached.rows[0];
         }
-        if (cached.rows.length !== 1) {
-          omit(current.node.tweetId, relation, "duplicate_candidates", tweetId);
-          continue;
-        }
-        candidate = cached.rows[0];
       } else if (knownPosts.has(tweetId)) {
         const known = knownPosts.get(tweetId)!;
         if (known.node.authorHandle !== expectedAuthor) {
@@ -424,14 +447,18 @@ export async function buildTiboEvidenceContext(
           continue;
         }
         if (result.rows.length === 0) {
-          omit(current.node.tweetId, relation, "not_found", tweetId);
-          continue;
+          if (!renderedNotice) {
+            omit(current.node.tweetId, relation, "not_found", tweetId);
+            continue;
+          }
+          candidate = renderedNotice;
+        } else {
+          if (result.rows.length !== 1) {
+            omit(current.node.tweetId, relation, "duplicate_candidates", tweetId);
+            continue;
+          }
+          candidate = result.rows[0];
         }
-        if (result.rows.length !== 1) {
-          omit(current.node.tweetId, relation, "duplicate_candidates", tweetId);
-          continue;
-        }
-        candidate = result.rows[0];
       }
 
       const candidateValidation = validPost(candidate!, tweetId);
@@ -485,7 +512,7 @@ export async function buildTiboEvidenceContext(
         continue;
       }
       edges.push({ fromTweetId: current.node.tweetId, toTweetId: tweetId, relation });
-      if (!visited.has(tweetId) && current.depth + 1 <= MAX_HOPS) {
+      if (!renderedNotice && !visited.has(tweetId) && current.depth + 1 <= MAX_HOPS) {
         visited.add(tweetId);
         const ancestors = new Set(current.ancestors);
         ancestors.add(tweetId);

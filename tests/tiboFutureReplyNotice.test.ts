@@ -194,3 +194,20 @@ test("future self-reply notice fails closed when its raw AI and source revision 
     assert.equal(interpretation.officialNoticeEligible, false, label);
   }
 });
+
+test("a self-reply with its own explicit deadline does not require reset wording in the greeting parent", () => {
+  const p = "2136546208084885541", id = "2136547424890200433";
+  const text = "Reset lands before 1pm PST today. Hope you have a fabulous day.";
+  const signal = verifiedReplySignal({
+    tweet_id: id, tweet_url: `https://x.com/thsottiaux/status/${id}`, text,
+    tweet_created_at: "2026-12-25T19:39:35.882Z", expires_at: "2026-12-26T05:00:00.000Z",
+    ai_evidence_quote: "Reset lands before 1pm PST today", ai_contextual_reset_assessment: "not_applicable", ai_contextual_reset_tweet_id: null,
+    reply_context_text: "Merry Christmas", source_context_snapshot: {parent: {tweetId: p, tweetUrl: `https://x.com/thsottiaux/status/${p}`, authorHandle: "@thsottiaux", text: "Merry Christmas"}},
+    temporal_expression: "before 1pm PST today", ai_temporal_expression: "before 1pm PST today", temporal_kind: "relative_day", expected_start_at: "2026-12-25T19:39:35.882Z", expected_end_at: "2026-12-25T21:00:00.000Z",
+  });
+  const time = new Date("2026-12-25T19:55:00.000Z");
+  assert.equal(interpretTiboSignal(signal, time).officialNoticeEligible, true);
+  for (const variant of [{...signal, text: "Maybe later today", ai_evidence_quote: "Maybe later today"}, {...signal, reply_to_handles: ["@someone"]}, {...signal, source_context_snapshot: null}]) {
+    assert.equal(interpretTiboSignal(variant, time).officialNoticeEligible, false);
+  }
+});

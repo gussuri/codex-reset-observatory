@@ -1033,15 +1033,27 @@ export function applyTiboClassificationSafetyGuard(
     result.futureSignal !== undefined && result.futureSignal !== null
   );
 
-  let futureSignal: GeminiFutureSignalOutput | null = groundedCompletedReset
+  // A contextual completion may be short ("Mostly propagated") in an own
+  // quote. Preserve only independently explicit future author text here;
+  // the webhook still requires a verified same-global-reset source path
+  // before accepting the primary or storing any secondary signal.
+  const contextualQuoteCompleted = options.isQuote === true && options.isReply !== true &&
+    result.signalType === "reset_executed" && result.temporalDirection === "completed_now" &&
+    result.contextualResetAssessment === "same_global_reset" &&
+    typeof result.contextualResetTweetId === "string" &&
+    typeof result.evidenceQuote === "string" && text.includes(result.evidenceQuote) &&
+    /^(?:(?:mostly|fully|now|already)\s+)?propagated[.!]?$/i.test(result.evidenceQuote.trim()) &&
+    result.resetMeaning?.method !== "personal" && result.resetMeaning?.method !== "regular_scheduled" &&
+    result.resetMeaning?.scope !== "single_account";
+  let futureSignal: GeminiFutureSignalOutput | null = (groundedCompletedReset || contextualQuoteCompleted)
     ? parseFutureSignalAssessment(result.futureSignal, text, result.evidenceQuote)
     : null;
   // Recover only a separate author sentence after the completion evidence.
   // Keep an explicit AI "none" and any existing assessment intact.
-  if (!futureSignalProvided && !options.isReply && !options.isQuote &&
+  if (!futureSignalProvided && !options.isReply && (!options.isQuote || contextualQuoteCompleted) &&
     decision.signalType === "reset_executed" && result.temporalDirection === "completed_now" &&
     result.evidenceQuote && text.includes(result.evidenceQuote) &&
-    (groundedCompletedReset || /^all done$/i.test(result.evidenceQuote.trim())) &&
+    (groundedCompletedReset || contextualQuoteCompleted || /^all done$/i.test(result.evidenceQuote.trim())) &&
     result.contextualResetAssessment !== "negated" && result.contextualResetAssessment !== "same_personal_reset" &&
     result.resetMeaning?.method !== "personal" && result.resetMeaning?.method !== "regular_scheduled" &&
     result.resetMeaning?.scope !== "single_account") {

@@ -7,6 +7,7 @@ import {
 } from "./tiboTemporal";
 import type { ResetExecutionWindow } from "./tiboTemporal";
 import { isTiboHandle } from "./tiboHandle";
+import { getDirectResetNoticeEvidence } from "./classification";
 
 const MAX_SOURCE_CONTEXT_SNAPSHOT_BYTES = 8 * 1024;
 const MAX_SOURCE_CONTEXT_REVISIONS = 3;
@@ -87,6 +88,9 @@ function isCurrentRevisionSet(signal: TiboFutureReplyNoticeLike) {
  * admission, not proof that a reply completed a reset or may enter reset history.
  */
 export function isVerifiedTiboFutureReplyNotice(signal: TiboFutureReplyNoticeLike) {
+  const standalone = signal.ai_contextual_reset_assessment === "not_applicable" &&
+    !signal.ai_contextual_reset_tweet_id && !!getDirectResetNoticeEvidence(signal.text ?? "") &&
+    Array.isArray(signal.reply_to_handles) && signal.reply_to_handles.length > 0 && signal.reply_to_handles.every(isTiboHandle);
   if (
     signal.signal_type !== "official_notice" ||
     signal.verification_status !== "auto_unverified" ||
@@ -95,7 +99,7 @@ export function isVerifiedTiboFutureReplyNotice(signal: TiboFutureReplyNoticeLik
     signal.ai_classification_status !== "success" ||
     signal.ai_temporal_direction !== "future" ||
     signal.ai_notice_timing_status !== "known" ||
-    signal.ai_contextual_reset_assessment !== "same_global_reset" ||
+    (!standalone && signal.ai_contextual_reset_assessment !== "same_global_reset") ||
     signal.is_reply !== true ||
     signal.is_quote !== false ||
     typeof signal.tweet_id !== "string" || !TWEET_ID_PATTERN.test(signal.tweet_id) ||
@@ -105,8 +109,8 @@ export function isVerifiedTiboFutureReplyNotice(signal: TiboFutureReplyNoticeLik
     typeof signal.ai_confidence !== "number" || !Number.isFinite(signal.ai_confidence) || signal.ai_confidence < 0.95 ||
     typeof signal.ai_evidence_quote !== "string" || !signal.ai_evidence_quote.trim() ||
     !signal.text.includes(signal.ai_evidence_quote) ||
-    typeof signal.ai_contextual_reset_tweet_id !== "string" ||
-    !TWEET_ID_PATTERN.test(signal.ai_contextual_reset_tweet_id) ||
+    (!standalone && (typeof signal.ai_contextual_reset_tweet_id !== "string" ||
+      !TWEET_ID_PATTERN.test(signal.ai_contextual_reset_tweet_id))) ||
     !Array.isArray(signal.reply_to_handles) || !signal.reply_to_handles.some(isTiboHandle) ||
     typeof signal.reply_context_text !== "string" || !signal.reply_context_text.trim() ||
     signal.reply_context_text.length > 1_000 ||
@@ -152,9 +156,9 @@ export function isVerifiedTiboFutureReplyNotice(signal: TiboFutureReplyNoticeLik
     !parentStatus || typeof parent.authorHandle !== "string" || !isTiboHandle(parent.authorHandle) ||
     typeof parent.text !== "string" || !parent.text.trim() || parent.text.length > 1_000 ||
     parent.text !== signal.reply_context_text ||
-    !RESET_TOPIC_PATTERN.test(parent.text) ||
+    (!standalone && !RESET_TOPIC_PATTERN.test(parent.text)) ||
     parent.tweetId === signal.tweet_id ||
-    signal.ai_contextual_reset_tweet_id !== parent.tweetId
+    (!standalone && signal.ai_contextual_reset_tweet_id !== parent.tweetId)
   ) {
     return false;
   }

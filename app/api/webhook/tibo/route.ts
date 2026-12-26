@@ -4,6 +4,7 @@ import { LOCAL_RESET_HISTORY } from "@/data/resetHistory";
 import {
   classifyTiboTweet,
   getTiboClassificationSafetyDecision,
+  getDirectResetNoticeEvidence,
   isCurrentUsageResetAnnouncement,
 } from "@/lib/radar/classification";
 import {
@@ -294,9 +295,19 @@ function buildSecondarySignal(
   const temporalSemantics = isTimedSignal
     ? parseTiboTemporalSemantics(futureSignal, sourceText)
     : null;
-  const temporalResolution = isTimedSignal
+  let temporalResolution = isTimedSignal
     ? resolveTiboTemporalSchedule(temporalSemantics, createdAt, TIBO_SOURCE_TIME_ZONE)
     : null;
+  // A separate reset "tomorrow by <clock>" cannot start in the primary
+  // reset's cycle. Resolve tomorrow's local midnight, not the post time.
+  if (futureSignal.signalType === "official_notice" && temporalSemantics?.temporalKind === "relative_day" &&
+      (temporalSemantics.relativeDayOffset ?? 0) > 0 && temporalResolution?.status === "resolved" && temporalResolution.isDeadline) {
+    const day = resolveTiboTemporalSchedule({...temporalSemantics, explicitTimeParts: null, temporalPrecision: "day", isDeadline: false}, createdAt, TIBO_SOURCE_TIME_ZONE);
+    if (day.status === "resolved" && day.expectedStartAt && temporalResolution.expectedEndAt &&
+        Date.parse(day.expectedStartAt) < Date.parse(temporalResolution.expectedEndAt)) {
+      temporalResolution = {...temporalResolution, expectedStartAt: day.expectedStartAt};
+    }
+  }
   const fallbackExpiresAt = new Date(new Date(createdAt).getTime() + 24 * 60 * 60 * 1000).toISOString();
   const expiresAt = temporalResolution?.status === "resolved"
     ? new Date(
@@ -1065,6 +1076,13 @@ async function handleTiboWebhookPost(
     const evidenceReplyParent = replyMetadata.replyParentTweetId
       ? tiboEvidenceContext?.relatedPosts.find((post) => post.tweetId === replyMetadata.replyParentTweetId)
       : undefined;
+    // A self-reply can independently announce a reset (e.g. following a
+    // holiday greeting); it need not refer to a reset in the parent text.
+    // Keep the same exact source path, AI evidence and deadline checks.
+    const hasIndependentSelfReplyNotice = aiResult?.contextualResetAssessment === "not_applicable" &&
+      !aiResult.contextualResetTweetId && !!getDirectResetNoticeEvidence(text) &&
+      Boolean(replyMetadata.replyToHandles?.length) &&
+      replyMetadata.replyToHandles!.every((handle) => handle.toLowerCase() === "@thsottiaux");
     const hasVerifiedSameResetReplyContext = Boolean(
       effectiveClassification.signalType === "official_notice" &&
       contextSafetyDecision === null &&
@@ -1072,9 +1090,9 @@ async function handleTiboWebhookPost(
       replyMetadata.isQuote !== true &&
       aiResult?.signalType === "official_notice" &&
       aiResult.temporalDirection === "future" &&
-      aiResult.contextualResetAssessment === "same_global_reset" &&
-      typeof aiResult.contextualResetTweetId === "string" &&
-      aiResult.contextualResetTweetId === replyMetadata.replyParentTweetId &&
+      (hasIndependentSelfReplyNotice || (aiResult.contextualResetAssessment === "same_global_reset" &&
+        typeof aiResult.contextualResetTweetId === "string" &&
+        aiResult.contextualResetTweetId === replyMetadata.replyParentTweetId)) &&
       typeof aiResult.evidenceQuote === "string" &&
       aiResult.evidenceQuote.length > 0 &&
       text.includes(aiResult.evidenceQuote) &&

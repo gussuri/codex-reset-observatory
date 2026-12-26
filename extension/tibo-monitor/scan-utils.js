@@ -160,12 +160,18 @@
   const SNOWFLAKE_EPOCH_MS = 1288834974657n;
 
   function isNewArticle(article) {
-    return article?.matches?.(NEW_ARTICLE) === true
-      && !article.matches('article[data-testid="tweet"]');
+    // Role and main-landmark wrappers can change independently of X's post
+    // header. A structurally owned header is also a valid candidate; the
+    // author/permalink/body checks below still have to pass before sending.
+    return article?.matches?.('article') === true
+      && !article.matches('article[data-testid="tweet"]')
+      && (article.matches(NEW_ARTICLE) || Boolean(getNewPostHeader(article)));
   }
 
   function getTimelineArticles(root) {
-    return Array.from(root.querySelectorAll('article[data-testid="tweet"], main article[role="none"]'))
+    const primary = Array.from(root.querySelectorAll('article[data-testid="tweet"], main article[role="none"]'));
+    const structural = Array.from(root.querySelectorAll('article')).filter(isNewArticle);
+    return Array.from(new Set([...primary, ...structural]))
       .filter((article) => !article.parentElement?.closest('article') && !article.closest?.(NEW_QUOTE));
   }
 

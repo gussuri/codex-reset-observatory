@@ -500,3 +500,12 @@ test("legacy timeline diagnostics fall back to the legacy parser health contract
   assert.equal(result.detail, "parse_missing");
   assert.equal(result.timelines, undefined);
 });
+
+test("a fresh heartbeat cannot hide a timeline that has been empty for over thirty minutes", () => {
+  const oldEmpty = {status: "empty", articleCount: 0, parseSuccessCount: 0, sessionStartedAt: "2026-08-01T20:00:00.000Z", lastSuccessfulParseAt: "2026-08-01T20:05:00.000Z"};
+  for (const diagnostics of [currentTimelineDiagnostics(oldEmpty, oldEmpty), currentTimelineDiagnostics({}, oldEmpty), currentTimelineDiagnostics({}, {...oldEmpty, lastSuccessfulParseAt: null})]) {
+    const result = evaluateTiboHeartbeat(snapshot({last_scan_summary: {timelineDiagnostics: diagnostics}}), now);
+    assert.equal(result.status, "unhealthy");
+    assert.equal(result.detail, "timeline_scan_empty");
+  }
+});

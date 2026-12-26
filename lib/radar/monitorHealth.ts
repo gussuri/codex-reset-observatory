@@ -360,8 +360,20 @@ export function evaluateTiboHeartbeat(
     };
   }
   if (timelineEmpty) {
+    // A working heartbeat only proves the scanner ran. An opened timeline that
+    // cannot parse any post for the alert interval needs an operator alert,
+    // even if the other timeline is healthy and the page keeps reloading.
+    const prolongedEmpty = (["profile", "with_replies"] as const).some((key) => {
+      const timeline = timelines[key];
+      if (timeline?.status !== "empty") return false;
+      if (timeline.lastSuccessfulParseAgeSeconds !== undefined) {
+        return timeline.lastSuccessfulParseAgeSeconds > MONITOR_PARSE_ALERT_AGE_SECONDS;
+      }
+      const sessionStartedAt = snapshot.last_scan_summary?.timelineDiagnostics?.[key]?.sessionStartedAt;
+      return !isWithinParseAlertAge(typeof sessionStartedAt === "string" ? sessionStartedAt : null, now);
+    });
     return {
-      status: "warning",
+      status: prolongedEmpty ? "unhealthy" : "warning",
       detail: "timeline_scan_empty",
       ...(heartbeatAgeSeconds === undefined ? {} : { heartbeatAgeSeconds }),
       ...(parseAgeSeconds === undefined ? {} : { parseAgeSeconds }),

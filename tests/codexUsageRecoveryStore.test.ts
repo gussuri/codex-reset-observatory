@@ -1889,3 +1889,31 @@ test("findFormalTiboResetCluster fails closed when the previous completion query
   assert.equal(noticeQueryCount, 0);
 });
 
+
+test("completion self-quote links the Christmas announcement reply even when its monitor row is missing", async () => {
+  const completion = {
+    tweet_id: "2136595292728484104", tweet_url: "https://x.com/thsottiaux/status/2136595292728484104", tweet_created_at: "2026-12-25T22:49:48.464Z",
+    text: "Mostly propagated. Second reset landing tomorrow by 4pm PST. Enjoy the holidays.", signal_type: "reset_executed", confidence: 0.99, verification_status: "confirmed", classification_source: "manual", is_reply: false, is_quote: true,
+    quote_author_handle: "@thsottiaux", quote_tweet_url: "https://x.com/thsottiaux/status/2136547424890200433", quote_context_text: "Reset lands before 1pm PST today. Hope you have a fabulous day.",
+  };
+  const notice = {tweet_id: "2136547424890200433", tweet_url: completion.quote_tweet_url, tweet_created_at: "2026-12-25T19:39:35.882Z", text: completion.quote_context_text, signal_type: "official_notice", confidence: 0.99, verification_status: "confirmed", classification_source: "manual", is_reply: true, is_quote: false};
+  for (const rows of [[completion], [completion, notice], [completion, {...notice, tweet_created_at: "2026-12-25T19:39:35.000Z"}]]) {
+    const result = await findFormalTiboResetCluster(projectedTiboSignalsClient(rows) as never, completion.tweet_id, completion.tweet_created_at);
+    assert.equal(result.representativeNoticeId, notice.tweet_id);
+    assert.equal(result.representativeNoticeAt, notice.tweet_created_at);
+    assert.equal(result.announcedAt, notice.tweet_created_at);
+    assert.deepEqual(result.sourceTweetIds, [notice.tweet_id, completion.tweet_id]);
+  }
+  for (const variant of [
+    {...completion, quote_author_handle: "@other"},
+    {...completion, quote_context_text: "No reset before 1pm PST today."},
+    {...completion, quote_tweet_url: "https://x.com/other/status/2136547424890200433"},
+  ]) {
+    const result = await findFormalTiboResetCluster(projectedTiboSignalsClient([variant]) as never, completion.tweet_id, completion.tweet_created_at);
+    assert.equal(result.representativeNoticeId, null);
+  }
+  for (const bad of [{...notice, verification_status: "rejected"}, {...notice, text: "Different post"}]) {
+    const result = await findFormalTiboResetCluster(projectedTiboSignalsClient([completion, bad]) as never, completion.tweet_id, completion.tweet_created_at);
+    assert.equal(result.representativeNoticeId, null);
+  }
+});

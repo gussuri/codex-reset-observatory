@@ -1943,12 +1943,29 @@ const validatedSelfReplyDeadlineScenarios = [
     completionNow: "2026-10-22T09:05:00.000Z",
     noticeToExecution: "30 minutes",
   },
+  {
+    name: "standalone explicit deadline in a self-reply to a greeting",
+    standalone: true,
+    createdAt: "2026-10-22T08:30:00.000Z",
+    detectedAt: "2026-10-22T08:30:30.000Z",
+    text: "Reset lands before 2am PST today. Hope you have a fabulous day.",
+    temporalExpression: "before 2am PST today",
+    relativeDayOffset: 0,
+    hour: 2,
+    expectedStartAt: "2026-10-22T08:30:00.000Z",
+    expectedEndAt: "2026-10-22T10:00:00.000Z",
+    calculationNow: "2026-10-22T08:40:00.000Z",
+    resetAt: "2026-10-22T09:00:00.000Z",
+    completionNow: "2026-10-22T09:05:00.000Z",
+    noticeToExecution: "30 minutes",
+  },
 ] as const;
 
 for (const scenario of validatedSelfReplyDeadlineScenarios) {
 test(`a validated self-reply keeps source context through its deadline and completion (${scenario.name})`, async () => {
   const fixture = {
     ...deadlineReplyFixture,
+    parent: {...deadlineReplyFixture.parent, text: "standalone" in scenario ? "Merry Christmas" : deadlineReplyFixture.parent.text},
     reply: {
       ...deadlineReplyFixture.reply,
       createdAt: scenario.createdAt,
@@ -2052,8 +2069,8 @@ test(`a validated self-reply keeps source context through its deadline and compl
     evidenceQuote: fixture.reply.text,
     reasonJa: "検証済みの親投稿に続くリセット期限の返信です。",
     noticeTimingStatus: "known",
-    contextualResetAssessment: "same_global_reset",
-    contextualResetTweetId: fixture.parent.tweetId,
+    contextualResetAssessment: "standalone" in scenario ? "not_applicable" : "same_global_reset",
+    contextualResetTweetId: "standalone" in scenario ? null : fixture.parent.tweetId,
     temporalExpression: scenario.temporalExpression,
     temporalKind: "relative_day",
     temporalPrecision: "range",
@@ -2095,8 +2112,8 @@ test(`a validated self-reply keeps source context through its deadline and compl
     assert.equal(persisted.expected_end_at, scenario.expectedEndAt);
     assert.equal(persisted.temporal_resolution_version, "tibo-temporal-v9-deadline-start-estimate");
     assert.equal(persisted.formal_reply_admission_proof, null);
-    assert.equal(persisted.ai_contextual_reset_assessment, "same_global_reset");
-    assert.equal(persisted.ai_contextual_reset_tweet_id, fixture.parent.tweetId);
+    assert.equal(persisted.ai_contextual_reset_assessment, "standalone" in scenario ? "not_applicable" : "same_global_reset");
+    assert.equal(persisted.ai_contextual_reset_tweet_id, "standalone" in scenario ? null : fixture.parent.tweetId);
     assert.equal(persisted.is_reply, true);
     assert.deepEqual(persisted.source_context_revision_hashes, [revisionHash]);
     assert.ok(mutatedTweetIds.length > 0);
@@ -2166,7 +2183,7 @@ test(`a validated self-reply keeps source context through its deadline and compl
     const geminiRequest = geminiPayloads[0] as { contents?: Array<{ parts?: Array<{ text?: string }> }> };
     const promptText = geminiRequest.contents?.flatMap((content) => content.parts ?? [])
       .map((part) => part.text ?? "").join("\n") ?? "";
-    assert.match(promptText, /Day 17\/ Bet you thought we forgot/);
+    assert.ok(promptText.includes(fixture.parent.text));
     assert.ok(promptText.includes(fixture.reply.text));
   } finally {
     globalThis.fetch = originalFetch;
@@ -2176,19 +2193,21 @@ test(`a validated self-reply keeps source context through its deadline and compl
 });
 }
 
-test("an AI-confirmed direct reset deadline is estimated even when the rule classifier is irrelevant", async () => {
+test("an AI-confirmed direct reset deadline is estimated with or without a matching rule", async () => {
   const cases = [
     {
       tweetId: "2114000000000000032",
       text: "A reset will land before 10am PST tomorrow.",
       quote: "A reset will land before 10am PST tomorrow.",
       expression: "before 10am PST tomorrow",
+      expectedRule: "official_notice",
     },
     {
       tweetId: "2114000000000000033",
       text: "Expect a Codex reset by 10am PST tomorrow.",
       quote: "Expect a Codex reset by 10am PST tomorrow.",
       expression: "by 10am PST tomorrow",
+      expectedRule: "irrelevant",
     },
   ];
 
@@ -2234,7 +2253,7 @@ test("an AI-confirmed direct reset deadline is estimated even when the rule clas
         Boolean(body && typeof body === "object" && (body as Record<string, unknown>).tweet_id === scenario.tweetId),
       ) as Record<string, unknown> | undefined;
       assert.ok(persisted);
-      assert.equal(persisted.rule_signal_type, "irrelevant");
+      assert.equal(persisted.rule_signal_type, scenario.expectedRule);
       assert.equal(persisted.ai_signal_type, "official_notice");
       assert.equal(persisted.expected_start_at, "2026-10-22T15:00:00.000Z");
       assert.equal(persisted.expected_end_at, "2026-10-22T18:00:00.000Z");
@@ -3057,6 +3076,10 @@ test("one AI call preserves the audit and recovers direct and secondary reset no
         text: "Took a while longer to propagate, but all done. Tomorrow, we reset again. Will just say that it will by by EOD and not a specific time to give a little more flexibility.",
         ai: { signalType: "reset_executed", confidence: 0.93, temporalDirection: "completed_now", evidenceQuote: "all done" },
       },
+      {
+        text: "Reset is complete. Second reset landing tomorrow by 4pm PST. Enjoy the holidays.",
+        ai: { signalType: "reset_executed", confidence: 0.98, temporalDirection: "completed_now", evidenceQuote: "Reset is complete" },
+      },
     ];
     for (const [index, { text, ai }] of Array.from(cases.entries())) {
       const tweetId = "213149430457321504" + index;
@@ -3076,10 +3099,11 @@ test("one AI call preserves the audit and recovers direct and secondary reset no
         assert.equal(row.ai_confidence, ai.confidence);
         if (ai.signalType === "reset_executed") {
           assert.equal(row.signal_type, "reset_executed");
-          assert.equal(row.confidence, 0.93);
+          assert.equal(row.confidence, ai.confidence);
           assert.equal(row.secondary_signal.signalType, "official_notice");
-          assert.equal(row.secondary_signal.evidenceQuote, "Tomorrow, we reset again");
+          assert.equal(row.secondary_signal.evidenceQuote, text.startsWith("Reset is complete") ? "Second reset landing tomorrow by 4pm PST" : "Tomorrow, we reset again");
           assert.equal(row.secondary_signal.temporal.expectedStartAt, "2026-12-12T08:00:00.000Z");
+          if (text.startsWith("Reset is complete")) assert.equal(row.secondary_signal.temporal.expectedEndAt, "2026-12-13T00:00:00.000Z");
         } else {
           assert.equal(row.signal_type, "official_notice");
           assert.equal(row.confidence, 0.96);

@@ -166,3 +166,18 @@ test("unpacked extension sends a new-layout post and a grouped reply through the
     rmSync(profile, { recursive: true, force: true, maxRetries: 4, retryDelay: 50 });
   }
 });
+
+test("new X structural post proof works without a semantic main or role=none", async () => {
+  const browser = await chromium.launch({headless: true});
+  try {
+    const page = await browser.newPage();
+    const quote = `<div data-slot="embedded-tweet-frame" data-href="/thsottiaux/status/${notice}" role="link"><article><div dir="auto" lang="en">Quoted reset notice</div></article></div>`;
+    await page.setContent(`<div role="main">${post("thsottiaux", completion, '<div dir="auto" lang="en">Reset done.</div>', quote).replace('role="none"','role="article"')}${post("someone", "2134413765903069225", '<div dir="auto" lang="en">Foreign</div>').replace('role="none"','') }<article><p>Not a post</p></article></div>`);
+    await page.addScriptTag({content: monitorSource});
+    const rows = await page.evaluate(() => {
+      const { TiboMonitorScan: scan } = window as typeof window & {TiboMonitorScan: {getTimelineArticles(root: Document): Element[]; readTimelinePost(article: Element, now: number): {tweetId: string | null}; extractQuoteMetadata(article: Element): {quoteTweetUrl: string | null}}};
+      return scan.getTimelineArticles(document).map(article => ({id: scan.readTimelinePost(article, Date.parse("2026-12-20T00:30:00.000Z")).tweetId, quote: scan.extractQuoteMetadata(article).quoteTweetUrl}));
+    });
+    assert.deepEqual(rows, [{id: completion, quote: `https://x.com/thsottiaux/status/${notice}`}, {id: null, quote: null}]);
+  } finally {await browser.close();}
+});

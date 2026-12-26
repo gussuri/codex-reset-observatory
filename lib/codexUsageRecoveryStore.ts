@@ -11,7 +11,7 @@ import {
   getNextUsageMonitorCoverageStartedAt,
   type UsageMonitorState,
 } from "./codexUsageMonitorCoverage";
-import { getTiboClassificationSafetyDecision } from "./radar/classification";
+import { getDirectResetNoticeEvidence, getTiboClassificationSafetyDecision } from "./radar/classification";
 import { getTiboContextSafetyDecision } from "./radar/tiboContextSafety";
 import { attachTiboFormalReplyAdmissionProof } from "./radar/tiboFormalReplyAdmission";
 import { isMissingTiboOptionalColumnError } from "./radar/tiboSchemaCompatibility";
@@ -23,6 +23,7 @@ import {
 import {
   BANKED_DISTRIBUTION_ESTIMATOR_VERSION,
   BANKED_DISTRIBUTION_ESTIMATOR_VERSIONS,
+  isBankedDistributionNotice,
 } from "./radar/bankedReset";
 import { createObservedRegularResetEventRow } from "./radar/regularResetSchedule";
 import {
@@ -774,6 +775,42 @@ function areCompatibleTrustedTiboEditIdentities(
   return shorter.every((tweetId, index) => tweetId === longer[index]);
 }
 
+/** A completed, formal self-quote is direct provenance for the quoted notice.
+ * The quote can fill the historical lead even if the reply timeline missed it.
+ * Never turn this evidence into a new reset or an independently active notice.
+ */
+async function readExplicitQuotedResetNotice(
+  client: SupabaseClient<any>,
+  completion: Record<string, any> | undefined,
+  previousResetAt: string | null,
+): Promise<TiboNoticeSignal | null> {
+  if (!completion || completion.is_reply !== false || completion.is_quote !== true ||
+      !isFormalTiboResetSignal({...completion, confidence: Number(completion.confidence)} as FormalTiboResetSignal)) return null;
+  const url = typeof completion.quote_tweet_url === "string" ? completion.quote_tweet_url : "";
+  const match = /^https:\/\/(?:x|twitter)\.com\/thsottiaux\/status\/(\d{17,19})\/?$/i.exec(url);
+  if (!match || typeof completion.quote_author_handle !== "string" ||
+      completion.quote_author_handle.replace(/^@/, "").toLowerCase() !== "thsottiaux") return null;
+  const tweetId = match[1]!;
+  const quote = typeof completion.quote_context_text === "string" ? completion.quote_context_text.trim() : "";
+  if (!getDirectResetNoticeEvidence(quote) || isBankedDistributionNotice(quote) || tweetId === completion.tweet_id) return null;
+  const created = Number((BigInt(tweetId) >> BigInt(22)) + BigInt(1288834974657));
+  const completed = Date.parse(completion.tweet_created_at);
+  if (!Number.isFinite(completed) || created >= completed || completed - created > NOTICE_LOOKBACK_MS ||
+      (previousResetAt && created <= Date.parse(previousResetAt))) return null;
+  const {data, error} = await client.from("tibo_signals")
+    .select("tweet_id,tweet_url,tweet_created_at,text,signal_type,confidence,verification_status,classification_source,is_reply,is_quote")
+    .eq("tweet_id", tweetId).limit(2);
+  if (error) throw new Error("Quoted reset notice lookup failed");
+  if ((data?.length ?? 0) > 1) return null;
+  const raw = data?.[0];
+  if (raw && (raw.verification_status === "rejected" || raw.is_quote === true ||
+      raw.tweet_id !== tweetId || !Number.isFinite(Date.parse(raw.tweet_created_at)) || Math.abs(Date.parse(raw.tweet_created_at) - created) >= 1000 ||
+      typeof raw.text !== "string" || raw.text.trim().replace(/\s+/g, " ") !== quote.replace(/\s+/g, " ") ||
+      (raw.signal_type !== "official_notice" && !(raw.signal_type === "irrelevant" && raw.verification_status === "auto_unverified" && raw.classification_source !== "manual")))) return null;
+  return {tweet_id: tweetId, tweet_url: `https://x.com/thsottiaux/status/${tweetId}`, tweet_created_at: new Date(created).toISOString(),
+    text: quote, signal_type: "official_notice", confidence: 0.96, verification_status: "confirmed", classification_source: "rule", is_reply: raw?.is_reply ?? null, is_quote: false};
+}
+
 export async function findFormalTiboResetCluster(
   client: SupabaseClient<any>,
   tiboTweetId: string,
@@ -802,7 +839,7 @@ export async function findFormalTiboResetCluster(
 
   let result: any = await client
     .from("tibo_signals")
-    .select("tweet_id,text,tweet_url,tweet_created_at,signal_type,confidence,verification_status,classification_source,ai_signal_type,ai_confidence,ai_classification_status,ai_temporal_direction,ai_evidence_quote,is_reply,is_quote,source_context_revision_hashes,source_context_classified_revision_hashes,source_context_generation,formal_reply_admission_proof,logical_post_id,edit_history_tweet_ids,edit_version,edit_metadata_source")
+    .select("tweet_id,text,tweet_url,tweet_created_at,signal_type,confidence,verification_status,classification_source,ai_signal_type,ai_confidence,ai_classification_status,ai_temporal_direction,ai_evidence_quote,is_reply,is_quote,quote_author_handle,quote_tweet_url,quote_context_text,source_context_revision_hashes,source_context_classified_revision_hashes,source_context_generation,formal_reply_admission_proof,logical_post_id,edit_history_tweet_ids,edit_version,edit_metadata_source")
     .eq("signal_type", "reset_executed")
     .neq("verification_status", "rejected")
     .gte("tweet_created_at", new Date(time - clusterWindowMs).toISOString())
@@ -1059,7 +1096,14 @@ export async function findFormalTiboResetCluster(
     verification_status: "auto_unverified" as const,
   } satisfies FormalTiboResetSignal;
   const relatedNotices = findRelatedTiboNotices(resetSignal, notices, previousResetAt);
-  const representativeNotice = selectRepresentativeTiboNotice(relatedNotices);
+  let quotedNotice: TiboNoticeSignal | null;
+  try {
+    quotedNotice = await readExplicitQuotedResetNotice(client, persistedCurrentRow, previousResetAt);
+  } catch (error) {
+    return fallback(error);
+  }
+  if (quotedNotice && !relatedNotices.some((notice) => notice.tweet_id === quotedNotice.tweet_id)) relatedNotices.push(quotedNotice);
+  const representativeNotice = quotedNotice ?? selectRepresentativeTiboNotice(relatedNotices);
   const timestampByTweetId = new Map<string, number>([
     ...eventCandidates.map((row) => [row.tweet_id, Date.parse(row.tweet_created_at)] as const),
     ...relatedNotices.map((notice) => [notice.tweet_id, Date.parse(notice.tweet_created_at)] as const),
@@ -1082,7 +1126,7 @@ export async function findFormalTiboResetCluster(
     representativeNoticeId: representativeNotice?.tweet_id ?? null,
     representativeNoticeAt: representativeNotice?.tweet_created_at ?? null,
     sourceTweetIds,
-    announcedAt: relatedNotices[0]?.tweet_created_at ?? eventPrimary.tweet_created_at,
+    announcedAt: quotedNotice?.tweet_created_at ?? relatedNotices[0]?.tweet_created_at ?? eventPrimary.tweet_created_at,
     error: null,
   };
 }

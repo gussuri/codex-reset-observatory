@@ -443,9 +443,9 @@ function getRuleTeaserStrength(text: string): "strong" | "weak" | null {
 // Require a whole author sentence. A clock alone, an embedded question or a
 // reference to someone else's reset is insufficient to override an AI miss.
 const NOTICE_CLOCK = String.raw`(?:(?:1[0-2]|0?[1-9])(?::[0-5]\d)?\s*(?:am|pm)|(?:[01]?\d|2[0-3]):[0-5]\d)(?:\s+(?:PST|PDT|PT|UTC|GMT|EST|EDT|ET|JST))?`;
-const NOTICE_SUBJECT = String.raw`(?:(?:the|another|a)\s+)?(?:(?:global|full)\s+)?reset`;
+const NOTICE_SUBJECT = String.raw`(?:(?:the|another|a)\s+)?(?:(?:global|full|second|third|next)\s+)?reset`;
 const NOTICE_DELIVERY = String.raw`(?:(?:lands?|landing|will\s+land)\s+)?`;
-const NOTICE_TIME = String.raw`(?:(?:tomorrow\s+)?(?:by|at|around)\s+${NOTICE_CLOCK}|(?:in|within)\s+(?:the\s+next\s+)?(?:an?|one|two|three|four|\d+)\s+(?:minutes?|hours?|days?)|in\s+the\s+next\s+(?:minute|hour|day)|tomorrow|tonight|coming\s+soon)`;
+const NOTICE_TIME = String.raw`(?:(?:(?:today|tomorrow)\s+(?:by|before|at|around)\s+${NOTICE_CLOCK}|(?:by|before|at|around)\s+${NOTICE_CLOCK}(?:\s+(?:today|tomorrow))?)|(?:in|within)\s+(?:the\s+next\s+)?(?:an?|one|two|three|four|\d+)\s+(?:minutes?|hours?|days?)|in\s+the\s+next\s+(?:minute|hour|day)|tomorrow|tonight|coming\s+soon)`;
 const DIRECT_NOTICE_SENTENCE = new RegExp(
   String.raw`(?:^|[.!]\s+|\n\s*)(?:day\s+\d+\s*\/\s*)?(${NOTICE_SUBJECT}\s+${NOTICE_DELIVERY}${NOTICE_TIME}|tomorrow,?\s+we\s+reset\s+again)(?:\s*\p{Extended_Pictographic}\uFE0F?)*(?=[.!](?:\s|$)|$)`,
   "iu",

@@ -753,7 +753,7 @@ function getSourceTemporalExpression(
   segment: SourceSegment,
 ) {
   let start = Math.min(clock.index, day?.index ?? clock.index, timezone?.index ?? clock.index);
-  const prefix = sourceText.slice(segment.start, start).match(/\b(?:around|at|on|by)\s*$/i);
+  const prefix = sourceText.slice(segment.start, start).match(/\b(?:around|at|on|by|before)\s*$/i);
   if (prefix?.index !== undefined) start = segment.start + prefix.index;
 
   const end = Math.max(clock.end, day?.end ?? clock.end, timezone?.end ?? clock.end);
@@ -809,7 +809,7 @@ function buildSourceClockCandidate(
 
   const clockPrefix = sourceText
     .slice(segment.start, clock.index)
-    .match(/\b(?:around|at|on|by)\s*$/i);
+    .match(/\b(?:around|at|on|by|before)\s*$/i);
   if (!day && !timezone && !clockPrefix) return null;
 
   const weekday = day && WEEKDAYS.includes(day.value as TemporalWeekday)

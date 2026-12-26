@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const SELECTOR_VERSION = "v1.16-x-grouped-replies";
+  const SELECTOR_VERSION = "v1.17-structural-post-discovery";
   const SESSION_KEY = "tibo_session_id";
   const SESSION_STARTED_AT_KEY = "tibo_session_started_at";
   const SESSION_STARTED_ID_KEY = "tibo_session_started_for_id";
