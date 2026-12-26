@@ -9,6 +9,7 @@ import {
 } from "@/lib/radar/classification";
 import {
   classifyWithGemini,
+  recoverVerifiedQuoteCompletion,
   sanitizeGeminiFailureDiagnostics,
 } from "@/lib/radar/geminiClassification";
 import {
@@ -925,7 +926,7 @@ async function handleTiboWebhookPost(
     // 4. Gemini Classification (Optional based on GEMINI_CLASSIFICATION_MODE)
     const mode = normalizeTiboClassificationMode(process.env.GEMINI_CLASSIFICATION_MODE);
 
-    let aiResult = null;
+    let aiResult: Awaited<ReturnType<typeof classifyWithGemini>> | null = null;
     if (shouldRunGeminiClassification(mode)) {
       try {
         aiResult = await classifyTiboWithSingleTransientRetry(() => classifyWithGemini(
@@ -1016,6 +1017,18 @@ async function handleTiboWebhookPost(
       return NextResponse.json({ error: "Source context classification did not complete" }, { status: 503 });
     }
 
+    if (aiResult && replyMetadata.isQuote === true && replyMetadata.isReply !== true) {
+      const candidate = recoverVerifiedQuoteCompletion(text, aiResult, tiboEvidenceContext, true);
+      if (candidate !== aiResult) {
+        // The model sometimes focuses on the second deadline instead of the
+        // completion sentence. Require an independently observed, unexpected
+        // quota recovery within ten minutes before restoring the primary.
+        try {
+          const recovery = await findNearestCodexRecoveryObservation(getSupabaseServiceClient(), createdDate.toISOString(), 10 * 60 * 1000);
+          if (!recovery.error && recovery.observation) aiResult = candidate;
+        } catch { /* Unavailable recovery proof: leave original classification intact. */ }
+      }
+    }
     const selectedClassification = selectTiboClassification(mode, ruleResult, aiResult);
     if (internalOptions.sourceContextRevisionHashes
       && selectedClassification.classificationSource === "rule_fallback") {

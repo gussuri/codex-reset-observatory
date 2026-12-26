@@ -1,3 +1,4 @@
+import { getDirectResetNoticeEvidence } from "./classification";
 import type { TeaserStrength } from "./teaserStrength";
 import type { TiboSecondarySignal } from "./tiboSecondarySignal";
 
@@ -152,10 +153,25 @@ export function preserveTiboWebhookState<T extends TiboWebhookPayload>(
   }
 
   if (payload.secondary_signal !== undefined || existingState?.secondary_signal !== undefined) {
-    preserved.secondary_signal = preserveSecondaryManualOverride(
-      payload.secondary_signal,
-      existingState?.secondary_signal,
-    );
+    // An unchanged, confirmed completion can also announce a separate reset.
+    // Never let a later classification of the same text erase a grounded,
+    // resolved deadline (e.g. a replay that sees only the future sentence).
+    const prior = existingState?.secondary_signal;
+    const keepExplicitDeadline = existingState?.verification_status === "confirmed" &&
+      existingState.signal_type === "reset_executed" &&
+      typeof payload.text === "string" && payload.text === existingState.text &&
+      prior?.signalType === "official_notice" && prior.temporal?.status === "resolved" &&
+      typeof prior.evidenceQuote === "string" &&
+      getDirectResetNoticeEvidence(payload.text) === prior.evidenceQuote &&
+      (!payload.secondary_signal || payload.secondary_signal.signalType === "none");
+    if (keepExplicitDeadline) {
+      preserved.secondary_signal = prior;
+    } else {
+      preserved.secondary_signal = preserveSecondaryManualOverride(
+        payload.secondary_signal,
+        existingState?.secondary_signal,
+      );
+    }
   }
 
   // The operational axis is independent from reset classification. Preserve a

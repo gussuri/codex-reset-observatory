@@ -10,6 +10,7 @@ import {
   parseTeaserStrengthAssessment,
   type TeaserStrength,
 } from "./teaserStrength";
+import type { TiboEvidenceContext } from "./tiboEvidenceContext";
 import type { TiboSecondarySignalType } from "./tiboSecondarySignal";
 import { parseCodexOperationalAssessment } from "./codexOperationalStatus";
 import {
@@ -260,6 +261,41 @@ export type GeminiClassificationOutput = {
   };
 };
 
+/** Recover a narrowly defined mixed chronology only when the monitor also
+ * observed a reset. Do not silently promote a future notice on text alone. */
+export function recoverVerifiedQuoteCompletion(
+  text: string,
+  result: GeminiClassificationOutput,
+  context: TiboEvidenceContext | null | undefined,
+  matchedRecovery: boolean,
+): GeminiClassificationOutput {
+  if (!matchedRecovery || result.status !== "success" || result.signalType !== "official_notice" ||
+      result.temporalDirection !== "future" || result.noticeTimingStatus !== "known" ||
+      (result.confidence ?? 0) < 0.9 || result.contextualResetAssessment !== "same_global_reset" ||
+      result.resetMeaning?.method === "personal" || result.resetMeaning?.method === "regular_scheduled" ||
+      result.resetMeaning?.method === "banked_distribution" || result.resetMeaning?.scope === "single_account" ||
+      context?.status !== "complete" || context.omissions.length !== 0 ||
+      context.target?.authorHandle !== "@thsottiaux" || context.target.text !== text ||
+      !result.contextualResetTweetId) return result;
+  const prior = context.relatedPosts.find(post => post.tweetId === result.contextualResetTweetId);
+  if (prior?.authorHandle !== "@thsottiaux" || !getDirectResetNoticeEvidence(prior.text) ||
+      !context.edges.some(edge => edge.fromTweetId === context.target?.tweetId && edge.toTweetId === prior.tweetId && edge.relation === "quote")) return result;
+  const completed = /^(?:(?:mostly|fully|now|already)\s+)?propagated(?=[.!](?:\s|$))/i.exec(text.trim())?.[0];
+  const future = getDirectResetNoticeEvidence(text);
+  if (!completed || !future || future !== result.evidenceQuote ||
+      getTiboClassificationSafetyDecision(text,"reset_executed").signalType !== "reset_executed") return result;
+  return {
+    ...result,
+    signalType: "reset_executed",
+    temporalDirection: "completed_now",
+    evidenceQuote: completed,
+    confidence: 0.98,
+    noticeTimingStatus: null,
+    reasonJa: "自己引用の完了報告と利用枠の回復を確認し、次回の独立した予告も保持しました。",
+    rawAudit: result.rawAudit ?? {signalType: result.signalType, temporalDirection: result.temporalDirection, reasonJa: result.reasonJa},
+    futureSignal: {signalType: "official_notice", teaserStrength: null, confidence: result.confidence, evidenceQuote: future, reasonJa: result.reasonJa, temporalDirection: "future", temporalExpression: result.temporalExpression, temporalKind: result.temporalKind, temporalPrecision: result.temporalPrecision, weekday: result.weekday, relativeDayOffset: result.relativeDayOffset, relativeAmount: result.relativeAmount, relativeUnit: result.relativeUnit, explicitDateParts: result.explicitDateParts, explicitTimeParts: result.explicitTimeParts, daypart: result.daypart, rangeKind: result.rangeKind, explicitTimezone: result.explicitTimezone, temporalConfidence: result.temporalConfidence},
+  };
+}
 export const TIBO_GEMINI_SYSTEM_PROMPT = `
 You are an AI classifier for the OpenAI Codex Reset Observatory system.
 You analyze tweets from Tibo (@thsottiaux), an OpenAI engineer leading the Codex team.

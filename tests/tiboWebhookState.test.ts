@@ -394,3 +394,13 @@ test("preserveTiboWebhookState does not downgrade an existing reset_executed row
   assert.equal(result.detected_at, "2026-08-04T12:00:00.000Z");
 });
 
+
+test("confirmed completion retains an explicit second deadline across identical redelivery", () => {
+  const text = "Mostly propagated. Second reset landing tomorrow by 4pm PST. Enjoy the holidays.";
+  const secondary = {signalType: "official_notice" as const, teaserStrength: null, confidence: 0.99, evidenceQuote: "Second reset landing tomorrow by 4pm PST", reasonJa: "Separate deadline", expiresAt: "2026-12-27T08:00:00.000Z", temporal: {status: "resolved" as const, version: "v1", temporalExpression: "tomorrow by 4pm PST", temporalKind: "relative_day" as const, temporalPrecision: "window" as const, timezone: "America/Los_Angeles", confidence: 0.99, expectedStartAt: "2026-12-26T08:00:00.000Z", expectedEndAt: "2026-12-27T00:00:00.000Z", resolutionSource: "deterministic" as const}};
+  const existing = {...payload(), text, signal_type: "reset_executed", verification_status: "confirmed" as const, classification_source: "manual", secondary_signal: secondary};
+  const incoming = {...payload(), text, signal_type: "official_notice", secondary_signal: null};
+  assert.deepEqual(preserveTiboWebhookState(incoming, existing, receivedAt).secondary_signal, secondary);
+  assert.equal(preserveTiboWebhookState({...incoming, text: text + " Cancelled."}, existing, receivedAt).secondary_signal, null);
+  assert.equal(preserveTiboWebhookState(incoming, {...existing, verification_status: "rejected"}, receivedAt).secondary_signal, null);
+});

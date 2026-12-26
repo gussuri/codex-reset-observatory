@@ -7,6 +7,7 @@ import {
 } from "../lib/radar/classification";
 import {
   applyTiboClassificationSafetyGuard,
+  recoverVerifiedQuoteCompletion,
   buildGeminiPrompt,
   TIBO_GEMINI_SYSTEM_PROMPT,
   type GeminiClassificationOutput,
@@ -977,4 +978,22 @@ test("a contextual completion self-quote keeps a separate explicit second-reset 
   }
   const rejected = applyTiboClassificationSafetyGuard(text, {...result, contextualResetAssessment: "same_personal_reset", futureSignal: supplied}, {isQuote: true});
   assert.equal(rejected.futureSignal, null);
+});
+
+test("a future-primary misclassification is split only with a validated own quote and actual quota recovery", async () => {
+  const {buildTiboEvidenceContext} = await import("../lib/radar/tiboEvidenceContext");
+  const tweetId = "2136595292728484104", quoteId = "2136547424890200433";
+  const text = "Mostly propagated. Second reset landing tomorrow by 4pm PST. Enjoy the holidays.";
+  const source = "Reset lands before 1pm PST today. Hope you have a fabulous day.";
+  const ctx = await buildTiboEvidenceContext({tweetId,tweetUrl:`https://x.com/thsottiaux/status/${tweetId}`,text,createdAt:"2026-12-25T22:49:48.464Z",verificationStatus:"auto_unverified",isQuote:true,isReply:false,quoteTweetUrl:`https://x.com/thsottiaux/status/${quoteId}`,quoteAuthorHandle:"@thsottiaux",quoteContextText:source}, async()=>[]);
+  const ai = {...geminiResult("official_notice"), confidence:0.94, temporalDirection:"future" as const, noticeTimingStatus:"known" as const, evidenceQuote:"Second reset landing tomorrow by 4pm PST", contextualResetAssessment:"same_global_reset" as const, contextualResetTweetId:quoteId};
+  assert.equal(recoverVerifiedQuoteCompletion(text,ai,ctx,false).signalType,"official_notice");
+  const recovered = recoverVerifiedQuoteCompletion(text,ai,ctx,true);
+  assert.equal(recovered.signalType,"reset_executed");
+  assert.equal(recovered.evidenceQuote,"Mostly propagated");
+  assert.equal(recovered.futureSignal?.signalType,"official_notice");
+  assert.equal(recovered.futureSignal?.evidenceQuote,ai.evidenceQuote);
+  assert.equal(recovered.rawAudit?.signalType,"official_notice");
+  assert.equal(recoverVerifiedQuoteCompletion(text,ai,{...ctx,status:"partial"},true).signalType,"official_notice");
+  assert.equal(recoverVerifiedQuoteCompletion(text,{...ai,contextualResetAssessment:"same_personal_reset"},ctx,true).signalType,"official_notice");
 });
