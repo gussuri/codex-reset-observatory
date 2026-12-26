@@ -71,7 +71,22 @@ export type ActiveManualOutlook = {
  *   showSystemReasonBelow: false,
  * };
  */
-export const CURRENT_MANUAL_OUTLOOK: ManualOutlookConfig | null = null;
+export const CURRENT_MANUAL_OUTLOOK: ManualOutlookConfig | null = {
+  "startsAt": "2026-12-27T08:25:00+09:00",
+  "expiresAt": "2026-12-27T17:00:00+09:00",
+  "style": "warning",
+  "badge": {
+    "ja": "順次反映中",
+    "en": "Rolling out",
+    "zh": "正在陆续生效"
+  },
+  "message": {
+    "ja": "一部ユーザーからCodexの利用枠が回復したとの報告があり、順次リセットされているようです。当サイトの観測で確認できるまでは、リセット履歴への追加は行いません。",
+    "en": "Some users report that their Codex limits have reset. The reset appears to be rolling out gradually. We will wait for confirmation through our monitoring before adding it to reset history.",
+    "zh": "部分用户报告 Codex 使用额度已恢复，重置似乎正在陆续生效。在本站监测确认前，暂不加入重置历史。"
+  },
+  "showSystemReasonBelow": true
+};
 
 let runtimeManualOutlookOverride: ManualOutlookConfig | null | undefined = undefined;
 
