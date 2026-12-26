@@ -19,6 +19,7 @@ export type ClassificationResult = {
   isReply: boolean;
   isQuote: boolean;
   directNoticeEvidence?: string;
+  pragmaticTeaserEvidence?: string;
   teaserStrength?: "strong" | "weak" | null;
 };
 
@@ -428,6 +429,30 @@ export function getResetIntentConstraint(text: string): "exclude" | "tentative" 
   return null;
 }
 
+// Conservative weak-only fallback for playful/cryptic author text. The
+// model still judges subtle implications and may assign strong; a keyword
+// alone is never an automatic formal announcement or completion.
+function getPragmaticWeakTeaserEvidence(text: string): string | null {
+  const trimmed = text.trim();
+  if (!trimmed || getResetIntentConstraint(trimmed) === "exclude" ||
+      HISTORICAL_RESET_PATTERN.test(trimmed) ||
+      HISTORICAL_RESET_BUTTON_ACQUISITION_PATTERN.test(trimmed) ||
+      /\b(?:factory|password|personal|account|cache|server|device|phone|router|laptop|database|UI|app|game|settings)\s+reset\b/i.test(trimmed) ||
+      /\breset\s+button\s+(?:on|in|of|for)\s+(?:(?:my|our|the|a|an|this)\s+)?(?:phone|router|device|laptop|controller|game|browser|application|app|settings|database|server|UI)\b/i.test(trimmed) ||
+      /\breset\s+button\b[^.!?]{0,90}\b(?:put away (?:forever|for good)|staying untouched|not pressing|never pressing|will not be used)\b/i.test(trimmed)) return null;
+  const decision = getTiboClassificationSafetyDecision(trimmed, "teaser");
+  if (decision.signalType !== "teaser" || decision.suppressTeaserStrength) return null;
+  const ownButton = /\b(?:my|our)\s+(?:own\s+)?reset\s+button\b/i.exec(trimmed);
+  if (ownButton && !isQuotedAt(trimmed, ownButton.index)) return ownButton[0];
+  const reset = /\breset(?:s|ting)?\b/i.exec(trimmed);
+  if (!reset || isQuotedAt(trimmed, reset.index)) return null;
+  if (new RegExp(String.raw`^(?:reset(?:s)?)[\s.!?…\-]*(?:\p{Extended_Pictographic}[\uFE0F\s.!?…\-]*)*$`, "iu").test(trimmed)) return reset[0];
+  if (trimmed.length <= 160 &&
+      /(?:\b(?:lol|lmao|hehe|hmm|vibes|suspicious(?:ly)?|mysterious(?:ly)?|just saying|who knows|for (?:absolutely )?no particular reason|for absolutely no reason|for no reason)\b|(?:👀|🤭|😉|😏|🤔))/i.test(trimmed) &&
+      !/\b(?:how (?:do|can|to)|what (?:is|does)|why (?:is|does)|what if|imagine if)\b/i.test(trimmed)) return reset[0];
+  return null;
+}
+
 function getRuleTeaserStrength(text: string): "strong" | "weak" | null {
   if (getResetIntentConstraint(text) === "exclude" || hasExplicitNonUsageResetObject(text)) return null;
   if (isQuotedAt(text, text.search(/\breset\b/i))) return null;
@@ -543,7 +568,7 @@ export function classifyTiboTweet(
   }
 
   const constraint = getResetIntentConstraint(text);
-  if (constraint === "exclude" || (constraint === "question" && !/\breset button\b/i.test(text))) {
+  if (constraint === "exclude" || (constraint === "question" && !/\breset button\b/i.test(text) && !getPragmaticWeakTeaserEvidence(text))) {
     return { signalType: "irrelevant", confidence: 0.2, reason: "No committed usage reset.", isReply, isQuote };
   }
   if (constraint === "tentative" && !isReply && !isQuote) {
@@ -695,6 +720,19 @@ export function classifyTiboTweet(
         isQuote,
       });
     }
+  }
+
+  const pragmaticTeaserEvidence = getPragmaticWeakTeaserEvidence(text);
+  if (pragmaticTeaserEvidence) {
+    return {
+      signalType: "teaser",
+      confidence: 0.75,
+      reason: "Conservative weak hint: playful author-owned or cryptic reset allusion.",
+      isReply,
+      isQuote,
+      teaserStrength: "weak",
+      pragmaticTeaserEvidence,
+    };
   }
 
   // 5. デフォルト (irrelevant)

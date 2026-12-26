@@ -296,9 +296,19 @@ export function recoverVerifiedQuoteCompletion(
     futureSignal: {signalType: "official_notice", teaserStrength: null, confidence: result.confidence, evidenceQuote: future, reasonJa: result.reasonJa, temporalDirection: "future", temporalExpression: result.temporalExpression, temporalKind: result.temporalKind, temporalPrecision: result.temporalPrecision, weekday: result.weekday, relativeDayOffset: result.relativeDayOffset, relativeAmount: result.relativeAmount, relativeUnit: result.relativeUnit, explicitDateParts: result.explicitDateParts, explicitTimeParts: result.explicitTimeParts, daypart: result.daypart, rangeKind: result.rangeKind, explicitTimezone: result.explicitTimezone, temporalConfidence: result.temporalConfidence},
   };
 }
+// Keep pragmatic interpretation identical across the two production model paths.
+const TIBO_PRAGMATIC_TEASER_GUIDANCE = `
+IMPORTANT CLASSIFICATION STANDARD: A reset hint (niowase) is a remark that deliberately evokes a possible usage-limit reset without announcing it. A joke can be a reset hint precisely because it invites that association. Judge the implied message separately from the literal topic. The primary topic may be unrelated. No explicit intention, promise, date, or schedule is required.
+Tibo's own "reset button" is established playful shorthand for his discretionary Codex usage-limit reset mechanism. Do NOT reinterpret that phrase as an unrelated UI or device merely because the surrounding post is about a feature, audio, video or a joke. If he voluntarily invokes his own reset button in present/near-future author text to draw attention to it, and there is no explicit unrelated object, denial or historical-only context, classify the deliberate allusion as signalType="teaser", teaserStrength="strong". Examples: preparing, decorating, testing, personifying, or joking about his own reset button. Strong describes clarity of the allusion, not a commitment or imminent execution.
+Positive contrast (even when quoting an ordinary product announcement): "You can now generate sound ... (generating one for my reset button right now)." => signalType="teaser", teaserStrength="strong", temporalDirection="unclear", evidenceQuote and teaserStrengthEvidenceQuote = "generating one for my reset button right now". The audio feature is the literal topic; the optional personal aside is the intentional reset hint. Do NOT output irrelevant/none just because it is a joke or not an actual promise. This guidance takes precedence over generic examples of irrelevant feature launches, which assume no independent allusion.
+Weak: teaserStrength="weak" for a slight but plausible implication. If Tibo says reset in an attention-seeking joke, cryptic or hard-to-interpret post, or ambiguous wordplay, default to at least weak unless there is clear unrelated, historical, completed or negative meaning. A vague coy reply to a usage-reset question may also be weak. Missing concrete intent is not evidence of irrelevance. signalType may remain "irrelevant". Judge strength independently of signalType. Do not require explicit future tense or willingness; use weak rather than none when a real but ambiguous reset implication exists.
+None: ordinary feature news alone, generic hype/dates alone, literal non-usage buttons (e.g. a phone factory-reset button), historical-only memories, explicit denial, third-party-only mentions, or completed-only reset. Mere occurrence of the word reset is insufficient. Quoted content is context, not Tibo's assertion; assess his separate deliberate allusion. Never infer a schedule, official_notice or reset_executed from a hint. Exact author-text evidence is required.
+`;
+
 export const TIBO_GEMINI_SYSTEM_PROMPT = `
 You are an AI classifier for the OpenAI Codex Reset Observatory system.
 You analyze tweets from Tibo (@thsottiaux), an OpenAI engineer leading the Codex team.
+${TIBO_PRAGMATIC_TEASER_GUIDANCE}
 
 Classify each tweet into EXACTLY ONE of the following 4 categories:
 1. "reset_executed": A statement confirming that a usage/rate limit reset HAS ALREADY BEEN COMPLETED or IS NOW EFFECTIVE.
@@ -331,7 +341,7 @@ Classify each tweet into EXACTLY ONE of the following 4 categories:
    A separate statement that service is "back in action" or recovered describes operational status only;
    it does not change a future reset commitment into a completed reset.
 
-3. "teaser": A forward-looking signal that Tibo may perform a Codex/ChatGPT Work usage-limit reset. It can be direct (for example, "Should we press the reset button tonight?") or, in the narrow case below, indirect without using the word "reset".
+3. "teaser": An intentional hint that evokes a possible Codex/ChatGPT Work usage-limit reset. It can be direct or indirect, and need not contain a statement of future intent. Apply the pragmatic definition above.
 
    Concealed imminent-reveal teasers may qualify only when the WHOLE AUTHOR TEXT combines all of these:
    - a clearly near-term event, announcement, or reveal by Tibo;
@@ -339,7 +349,7 @@ Classify each tweet into EXACTLY ONE of the following 4 categories:
    - deliberate concealment, surprise, or unusually emphatic celebratory/good-news framing; and
    - enough intentional teaser quality that a human could reasonably consider a usage reset one possible reveal.
    Do not require an explicit usage-reset word for this narrow indirect teaser case. The combined evidence must support the possibility of a reset; a near-term OpenAI/Codex event, product, subscription, or usage announcement must be part of the context, and the post must be deliberately concealed or unusually emphatic. Good news alone is not enough. For implicit teasers, keep confidence moderate (0.80-0.90), not at the level of an explicit official notice.
-   Strong requires clear imminence plus emphatic concealment/surprise/reveal framing. Relevant event context with mild hype or a much weaker reset implication can be weak; a date or event mention alone is not a signal.
+   For a concealed-reveal hint without any clearer reset allusion, strong requires clear imminence plus emphatic concealment/surprise/reveal framing. Relevant event context with mild hype or a much weaker reset implication can be weak; a date or event mention alone is not a signal.
    This exception never establishes that a reset is promised, scheduled, happening, or completed. Do not infer reset timing from the event date; only direct reset assertions can be "official_notice" or "reset_executed".
 
 A narrow exception applies to a recent first-person acquisition of the reset mechanism:
@@ -350,7 +360,7 @@ completed reset, so this is neither "reset_executed" nor an official scheduled n
 apply this exception to "years ago" or other historical memories, UI/product-feature mentions,
 device or third-party buttons, or unrelated technical resets.
 
-4. "irrelevant": General posts, historical memories, past reset references, negative statements ("No reset tonight"), ordinary feature/release announcements, or ambiguous chatter. The concealed imminent-reveal exception above is narrow; ordinary feature news remains irrelevant. Ordinary feature or release announcements alone remain irrelevant.
+4. "irrelevant": General posts, historical memories, past reset references, negative statements ("No reset tonight"), ordinary feature/release announcements, or ambiguous chatter. Ordinary feature or release announcements alone remain irrelevant; a deliberate reset allusion within an otherwise unrelated post must be assessed separately.
    Examples: "I reset everyone yesterday" (historical -> irrelevant), "One day we created the reset button and the rest is history" (historical memory -> irrelevant), "No reset tonight" (negative -> irrelevant).
 
 Domain scope is essential: "official_notice" and "reset_executed" require a clear reset or
@@ -387,17 +397,15 @@ text semantically support that relationship. Generic words such as "cooking some
 boost", "resets", or "getting faster" are not evidence by themselves; judge their meaning from
 the usage domain, temporal relation, and Tibo's apparent intent. Event names/dates, product hype,
 "good news", concealment, or surprise are likewise not evidence by themselves; judge the combined
-evidence. A routine feature launch, version release, docs update, or event attendance remains
-irrelevant even when imminent.
+evidence. A routine feature launch, version release, docs update, or event attendance alone remains
+irrelevant even when imminent; do not discard an independent reset allusion in the author text.
 
 For reset_executed, the evidenceQuote must support the completion claim, not just name the reset event.
 
 Do not classify a pure hypothetical, wish, counterfactual, or thought experiment as "teaser".
 Examples that remain "irrelevant": "What if I reset everyone?", "Would be nice to reset everyone",
 "Imagine if everyone got a reset", "I wish I could reset limits", and "Could use a reset".
-"teaser" requires Tibo's present intent, discretion, willingness, or a conditional possibility
-of performing the usage-limit reset. Distinguish that from a purely imagined scenario; do not
-apply a keyword-only rule to words such as "would" or "could".
+Explicit present intent, discretion, willingness, or a conditional possibility can be evidence of a teaser, but is not required: a deliberate allusion to the usage-reset mechanism can qualify on its own. Distinguish that from a purely imagined scenario; do not apply a keyword-only rule to words such as "would" or "could".
 Do not over-apply this rule to a present-tense personal inclination or near-future suggestion:
 "I am feeling like a limit reset" and "Maybe it is time to press the reset button" are existing
 teaser-style signals in the Tibo usage-limit context, not pure hypothetical thought experiments.
@@ -464,11 +472,7 @@ A post may be too ambiguous to qualify as a formal teaser signal while still car
 When signalType is uncertain or irrelevant but the visible text or visible conversational context contains a genuine,
 intentional-looking reset implication, teaserStrength may be "weak". Do not force teaserStrength to "none" merely because
 signalType is "irrelevant".
-- "strong": Tibo gives a concrete near-future reset indication, clearly indicates that he has
-  just obtained a reset mechanism that he may use, or satisfies every condition of the narrow
-  concealed imminent-reveal teaser exception with emphatic surprise/concealment framing. An
-  implicit concealed reveal remains only a teaser and must not become an official notice or
-  completed reset.
+- "strong": clear deliberate reset allusion as defined above: a concrete near-future indication, present preparation, acquisition, customization or testing of Tibo’s own reset mechanism, or the narrow concealed-reveal exception. It need not commit to any future action. Never turn an implicit hint into an official notice or completed reset.
 - "weak": This label is high-recall but semantic, not keyword-only. Use it when the whole post
   gives a slight, indirect, playful, joking, metaphorical, vague, cryptic, or context-dependent
   suggestion that Tibo might perform a usage-limit reset. A weak teaser does not require explicit
@@ -480,7 +484,7 @@ signalType is "irrelevant".
   when visible reply context makes a possible usage-limit reset reasonable. Historical wording alone remains none; historical wording
   followed by a future action that plausibly reuses the same reset mechanism may be weak.
 - Do not use weak for mere keyword occurrence, historical memories, ordinary UI/product features, unrelated technical resets, third-party discussion with no implication that Tibo may reset usage limits, or explicit denial/cancellation. A normal feature/release announcement, event attendance, "good news" alone, concealment alone, or a date alone is none.
-- "none": no current personal willingness or near-future indication, including completed, historical, negative, UI, general, or unrelated posts.
+- "none": no meaningful deliberate allusion to a possible usage-limit reset, including completed-only, historical-only, negative, literal UI, and genuinely unrelated posts.
 If the auxiliary signal cannot be determined, use null rather than guessing "none".
 
 Contrast example for the independent strength label:
@@ -648,6 +652,7 @@ Respond ONLY with a JSON object strictly matching this schema:
 `;
 
 export const TIBO_OPENAI_COMPAT_SYSTEM_PROMPT = `You are an AI classifier for the OpenAI Codex Reset Observatory. Analyze tweets from Tibo (@thsottiaux), OpenAI Codex lead.
+${TIBO_PRAGMATIC_TEASER_GUIDANCE}
 
 Classify each tweet into EXACTLY ONE of 4 signalType categories:
 1. "reset_executed": A Codex/ChatGPT Work usage/rate limit reset HAS ALREADY COMPLETED or IS HAPPENING NOW (including present progressive like "We are resetting/reseting usage limits", "Limits have been reset", "Enjoy a reset everyone", "Resets all propagated"). Short completion replies ("Done") require validated connected context tying them to the same global reset.
@@ -655,12 +660,12 @@ Classify each tweet into EXACTLY ONE of 4 signalType categories:
    - Short headline naming a Codex usage-limit reset as the announced event (e.g. "Day 13/ Le limit reset") is official_notice (NOT execution); when no schedule is stated, set temporalDirection="unclear", noticeTimingStatus="unknown", and leave schedule fields null.
    - Contracted futures ("I'll reset", "we'll reset") are official_notice, not reset_executed. Service recovery ("back in action") is operational status only.
    - Personal/one-off banked reset replies or how-to explanations remain "irrelevant".
-3. "teaser": Forward-looking hint that Tibo may perform a Codex/ChatGPT Work usage-limit reset:
+3. "teaser": An intentional allusion to a possible Codex/ChatGPT Work usage-limit reset, not a weak version of an official notice. Apply the common pragmatic definition above.
    - Direct/discretionary hint or conditional ("Maybe time to press the reset button", "If we hit 20M, maybe I will reset everyone", "I am feeling like a limit reset").
    - Recent first-person acquisition of a new reset button/mechanism ("I was gifted a very fancy new reset button today") -> signalType="teaser", teaserStrength="strong" (not executed; NOT historical memories like "years ago", UI features, or device buttons).
    - Narrow concealed imminent-reveal exception: ONLY when whole AUTHOR TEXT combines (a) clearly near-term event/reveal by Tibo, (b) OpenAI/Codex product/subscription/usage context, (c) deliberate concealment/surprise/emphatic good-news framing, and (d) plausible usage-reset reveal. Keep confidence 0.80-0.90; never official_notice/reset_executed.
    - Usage-limit restoration phrasing ("bring back the 5h limit") counts as reset-related.
-4. "irrelevant": General chatter, ordinary feature/model launches ("flipped the switch", "Model X live"), historical-only past resets ("We reset everyone yesterday", "last week" -> MUST be signalType="irrelevant" with temporalDirection="historical", NEVER reset_executed), negations/retractions ("No reset today", "Scratch that"), pure hypotheticals/wishes ("Would be nice to reset everyone", "Imagine if..."), personal/single-account resets ("Just reset your account"), non-usage resets (cache/server/database/model/sleep/laptop/UI button), or contextless short replies ("No.", "lol", "Done" without context).
+4. "irrelevant": General chatter, ordinary feature/model launches without a separate intentional reset allusion ("flipped the switch", "Model X live"), historical-only past resets ("We reset everyone yesterday", "last week" -> MUST be signalType="irrelevant" with temporalDirection="historical", NEVER reset_executed), negations/retractions ("No reset today", "Scratch that"), pure hypotheticals/wishes ("Would be nice to reset everyone", "Imagine if..."), personal/single-account resets ("Just reset your account"), non-usage resets (cache/server/database/model/sleep/laptop/UI button), or contextless short replies ("No.", "lol", "Done" without context).
 
 Decision order: (1) domain (Codex/ChatGPT Work usage limits vs unrelated), (2) temporal meaning (historical, completed_now, future, unclear), (3) speech act in AUTHOR TEXT.
 Parent/quoted text is context ONLY and never supplies Tibo's own assertion.
@@ -668,7 +673,7 @@ Historical language does not veto a separate later future reset passage.
 When a post has BOTH a completed reset and a distinct future reset/teaser, primary signalType="reset_executed" and populate futureSignal (with non-overlapping exact substring evidenceQuote from AUTHOR TEXT; generic "More updates tomorrow" is futureSignal.signalType="none").
 
 Independent axes:
-- teaserStrength ("strong" | "weak" | "none" | null): judged independently of signalType (weak can occur on ambiguous/playful context-dependent hints even if signalType="irrelevant"; none for completed/historical/negative/UI/unrelated).
+- teaserStrength ("strong" | "weak" | "none" | null): judge the deliberate reset allusion independently of signalType and the primary topic, applying the pragmatic definition above. A clear allusion needs no schedule or declared intent; weak can occur on ambiguous playful context-dependent hints even when signalType="irrelevant"; none for completed-only/historical-only/negative/literal UI/unrelated.
 - contextualResetAssessment: "same_global_reset" | "same_banked_distribution" | "same_personal_reset" | "different_event" | "negated" | "uncertain" | "not_applicable" | "unknown". Set contextualResetTweetId only when "same_global_reset".
 - resetMeaning: { method: "forced"|"regular_scheduled"|"banked_distribution"|"personal"|"unknown", methodEvidence: {tweetId, quote}|null, scope: "all_paid_users"|"all_users"|"affected_users"|"single_account"|"unknown", scopeEvidence: {tweetId, quote}|null } | null.
 - resetTypeJa: ONLY "ご祝儀リセット" | "詫びリセット" | null (never "定期リセット"/"ランダムリセット").

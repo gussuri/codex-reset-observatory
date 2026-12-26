@@ -4,6 +4,7 @@ import test from "node:test";
 import { classifyTiboTweet } from "../lib/radar/classification";
 import {
   selectTiboClassification,
+  buildTiboClassificationResponse,
   type TiboClassificationMode,
 } from "../lib/radar/tiboClassificationMode";
 import type { GeminiClassificationOutput } from "../lib/radar/geminiClassification";
@@ -148,5 +149,44 @@ test("do not rescue speculative, personal, technical or contextual posts", () =>
     { resetMeaning: { method: "personal", scope: "single_account", methodEvidence: null, scopeEvidence: null } },
   ] satisfies Partial<GeminiClassificationOutput>[]) {
     assert.equal(selectTiboClassification("primary", classifyTiboTweet(birthday), { ...missed, ...overrides }).signalType, "irrelevant");
+  }
+});
+
+
+test("a playful author-owned reset hint survives an AI miss as weak without rewriting AI audit", () => {
+  const missing = officialNoticeGeminiResult({signalType:"irrelevant", confidence:0.97, temporalDirection:"unclear", evidenceQuote:null, teaserStrength:"none", reasonJa:"Unrelated joke", contextualResetAssessment:"not_applicable"});
+  for (const text of [
+    "Sound on! Making some audio for my reset button right now.",
+    "My reset button is looking at me funny today.",
+    "Reset 👀",
+    "Reset vibes, for no particular reason.",
+  ]) {
+    const rule = classifyTiboTweet(text, "", {isQuote:true,isReply:false});
+    const result = buildTiboClassificationResponse("primary", rule, missing);
+    assert.equal(result.signalType,"teaser",text);
+    assert.equal(result.teaserStrength,"weak",text);
+    assert.equal(result.classificationSource,"rule",text);
+    assert.equal(result.aiSignalType,"irrelevant",text);
+    const positive = buildTiboClassificationResponse("primary", rule, {...missing,signalType:"teaser",teaserStrength:"strong"});
+    assert.equal(positive.teaserStrength,"strong",text);
+    assert.equal(positive.classificationSource,"gemini",text);
+  }
+});
+
+test("weak playful reset fallback excludes literal buttons, historical or negated references and borrowed words", () => {
+  const missing = officialNoticeGeminiResult({signalType:"irrelevant", confidence:0.97, temporalDirection:"unclear", evidenceQuote:null, teaserStrength:"none", reasonJa:"Unrelated", contextualResetAssessment:"not_applicable"});
+  for (const text of [
+    "Sound on! New audio for games and animations.",
+    "My reset button on the phone makes a funny sound.",
+    "I added a sound to the factory reset button of my phone lol.",
+    "Remember when I made my reset button years ago?",
+    "My reset button is staying untouched today. No reset coming.",
+    "My reset button has been put away forever.",
+    "Someone said \"my reset button is glowing\". Interesting.",
+    "How do I reset my personal account?",
+  ]) {
+    const result = buildTiboClassificationResponse("primary", classifyTiboTweet(text, "", {isQuote:true}), missing);
+    assert.equal(result.signalType,"irrelevant",text);
+    assert.equal(result.teaserStrength,"none",text);
   }
 });

@@ -154,6 +154,31 @@ export function selectTiboClassification(
           classificationSource: "rule",
         };
       }
+      // A weak-only pragmatic rule rescues an AI miss without rewriting the
+      // raw AI audit, elevating a cue to strong, or accepting a quote's words.
+      // It uses separately checked author-text evidence and can apply to an
+      // author's own aside in a quote or reply.
+      if (ruleResult.signalType === "teaser" && ruleResult.teaserStrength === "weak" &&
+          ruleResult.pragmaticTeaserEvidence &&
+          aiResult.signalType === "irrelevant" &&
+          (!aiResult.rawAudit || aiResult.rawAudit.signalType === "irrelevant") &&
+          (!aiResult.teaserStrength || aiResult.teaserStrength === "none") &&
+          aiResult.temporalDirection !== "historical" && aiResult.temporalDirection !== "completed_now" &&
+          aiResult.contextualResetAssessment !== "negated" &&
+          aiResult.contextualResetAssessment !== "same_personal_reset" &&
+          aiResult.contextualResetAssessment !== "same_banked_distribution" &&
+          aiResult.resetMeaning?.method !== "personal" &&
+          aiResult.resetMeaning?.method !== "regular_scheduled" &&
+          aiResult.resetMeaning?.method !== "banked_distribution" &&
+          aiResult.resetMeaning?.scope !== "single_account") {
+        return {
+          signalType: "teaser",
+          confidence: ruleResult.confidence,
+          reason: ruleResult.reason,
+          classificationSource: "rule",
+        };
+      }
+
       if (aiResult.signalType === "official_notice" &&
         aiResult.temporalDirection === "unclear" &&
         aiResult.noticeTimingStatus !== "unknown") {

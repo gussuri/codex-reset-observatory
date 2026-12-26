@@ -10,6 +10,7 @@ import {
   recoverVerifiedQuoteCompletion,
   buildGeminiPrompt,
   TIBO_GEMINI_SYSTEM_PROMPT,
+  TIBO_OPENAI_COMPAT_SYSTEM_PROMPT,
   type GeminiClassificationOutput,
 } from "../lib/radar/geminiClassification";
 import { getLocalRadarData } from "../lib/radar";
@@ -996,4 +997,15 @@ test("a future-primary misclassification is split only with a validated own quot
   assert.equal(recovered.rawAudit?.signalType,"official_notice");
   assert.equal(recoverVerifiedQuoteCompletion(text,ai,{...ctx,status:"partial"},true).signalType,"official_notice");
   assert.equal(recoverVerifiedQuoteCompletion(text,{...ai,contextualResetAssessment:"same_personal_reset"},ctx,true).signalType,"official_notice");
+});
+test("both model prompts define intentional reset allusion independently of literal intent and topic", () => {
+  for (const prompt of [TIBO_GEMINI_SYSTEM_PROMPT, TIBO_OPENAI_COMPAT_SYSTEM_PROMPT]) {
+    assert.match(prompt, /deliberately evokes a possible usage-limit reset/i);
+    assert.match(prompt, /primary topic (?:may be|can be) unrelated/i);
+    assert.match(prompt, /no explicit intention, promise, date, or schedule is required/i);
+    assert.match(prompt, /generating one for my reset button right now/i);
+    assert.match(prompt, /ordinary feature news alone/i);
+    assert.match(prompt, /teaserStrength="strong"/i);
+    assert.match(prompt, /teaserStrength="weak"/i);
+  }
 });
