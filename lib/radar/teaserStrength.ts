@@ -1,3 +1,4 @@
+import { getExplicitAnaphoricResetNoticeEvidence } from "./classification";
 import {
   doesSecondaryFutureSignalFollowBoundary,
   expandTiboSignalVariants,
@@ -263,12 +264,13 @@ function isExplicitSecondarySelfQuoteNotice(signal: ResetTeaserSignal) {
       signal.temporal_resolution_status !== "resolved") return false;
   const evidence = signal.ai_teaser_strength_evidence_quote?.trim();
   return Boolean(evidence && signal.text?.includes(evidence) &&
+    (getExplicitAnaphoricResetNoticeEvidence(signal.text) === evidence || (
     RESET_WORD_PATTERN.test(evidence) &&
     (FUTURE_TIMING_PATTERN.test(evidence) || EXPLICIT_CLOCK_PATTERN.test(evidence)) &&
     AFFIRMATIVE_FUTURE_COMMITMENT_PATTERN.test(evidence) &&
     !UNCERTAIN_FUTURE_COMMITMENT_PATTERN.test(evidence) &&
     !AUTHOR_OWNED_UNCOMMITTED_FUTURE_PATTERN.test(evidence) &&
-    !EXPLICIT_NEGATION_PATTERN.test(evidence));
+    !EXPLICIT_NEGATION_PATTERN.test(evidence))));
 }
 
 function isOfficialNoticeEligible(

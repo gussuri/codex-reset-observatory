@@ -1742,6 +1742,12 @@ function isSameReset(left: WindowEventLike, right: WindowEventLike) {
     return false;
   }
 
+  // Distinct measured recoveries cannot be merged merely because a composite
+  // announcement references both.
+  if (left.recoveryObservationId && right.recoveryObservationId) {
+    return left.recoveryObservationId === right.recoveryObservationId;
+  }
+
   const leftLogicalPostId = left.tiboLogicalPostId?.trim();
   const rightLogicalPostId = right.tiboLogicalPostId?.trim();
   const sharesOfficialNotice = Boolean(
@@ -2782,7 +2788,14 @@ function buildCanonicalResetHistoryParts(
       continue;
     }
 
-    const matchingTiboIndex = tiboItems.findIndex((tiboEvent) => isSameReset(noticeEvent, tiboEvent));
+    const matchedCompletionTweetId = recoveryObservations.find((observation) =>
+      observation.id === noticeEvent.recoveryObservationId,
+    )?.matchedTiboTweetId;
+    const exactTiboIndex = matchedCompletionTweetId
+      ? tiboItems.findIndex((tiboEvent) => getHistoryIdentityTweetIds(tiboEvent).includes(matchedCompletionTweetId))
+      : -1;
+    const matchingTiboIndex = exactTiboIndex !== -1 ? exactTiboIndex
+      : tiboItems.findIndex((tiboEvent) => isSameReset(noticeEvent, tiboEvent));
     if (matchingTiboIndex !== -1) {
       const merged = mergeDuplicateHistory(tiboItems[matchingTiboIndex], noticeEvent);
       // Preserve notice-backed recovery canonical execution time (observedAt) & title/summary

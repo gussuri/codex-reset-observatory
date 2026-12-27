@@ -816,10 +816,8 @@ function getResetExecutionEstimateForHistoryItem(
 
   const eventKey = getResetDisplayNameEventKey(item);
   const tweetIds = new Set(getHistoryTiboTweetIds(item));
-  return estimates.find((estimate) =>
-    (eventKey !== null && estimate.resetEventKey === eventKey) ||
-    estimate.tiboSourceTweetIds.some((tweetId) => tweetIds.has(tweetId)),
-  ) ?? null;
+  return (eventKey !== null ? estimates.find((estimate) => estimate.resetEventKey === eventKey) : undefined) ??
+    estimates.find((estimate) => estimate.tiboSourceTweetIds.some((tweetId) => tweetIds.has(tweetId))) ?? null;
 }
 
 function getHistoryExecutionPresentation(

@@ -477,9 +477,17 @@ const DIRECT_NOTICE_SENTENCE = new RegExp(
 );
 const UNSAFE_NOTICE_CONTEXT = /\b(?:if|unless|maybe|perhaps|might|could|hypothetical|kidding|joking|cancelled|canceled|yesterday|previously|personal|weekly|daily|password|server|cache|database|example|testing|actually no|never mind|scratch that|not happening)\b|\b(?:my|your|his|her)\s+(?:own\s+)?(?:reset|limits?|quota|account)\b/i;
 
+ // An explicit completion can establish the referent of "another one".
+export function getExplicitAnaphoricResetNoticeEvidence(text: string): string | undefined {
+  if (UNSAFE_NOTICE_CONTEXT.test(text)) return undefined;
+  const pattern = new RegExp(String.raw`(?:^|[.!]\s+)(?:(?:plus|pro|codex|global|usage)\s+)?reset\b[^.!?]{0,100}\b(?:done|completed|propagated)\s+now[.!]\s+(tomorrow,?\s+there\s+is\s+another\s+one(?:\s+to\s+celebrate\s+[^.!?]{1,50})?[.!]\s+lands?\s+(?:by|before|at|around)\s+${NOTICE_CLOCK}\.?)(?=\s|$)`, "iu");
+  const quote = pattern.exec(text.trim())?.[1];
+  return quote && !isQuotedAt(text, text.indexOf(quote)) ? quote : undefined;
+}
+
 export function getDirectResetNoticeEvidence(text: string): string | undefined {
   if (UNSAFE_NOTICE_CONTEXT.test(text)) return undefined;
-  const quote = DIRECT_NOTICE_SENTENCE.exec(text.trim())?.[1];
+  const quote = DIRECT_NOTICE_SENTENCE.exec(text.trim())?.[1] ?? getExplicitAnaphoricResetNoticeEvidence(text);
   if (!quote || isQuotedAt(text, text.indexOf(quote)) || getTiboClassificationSafetyDecision(quote, "official_notice").signalType !== "official_notice") {
     return undefined;
   }

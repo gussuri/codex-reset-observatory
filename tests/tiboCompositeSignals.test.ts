@@ -566,3 +566,44 @@ test("a verified self-quote completion retains its independently stated second r
   const foreignData = getLocalRadarData({calculationNow: now, activeTiboSignals: [foreign], recentTiboSignals: [foreign]});
   assert.equal(getActiveOfficialNotice(foreignData, null, now), null);
 });
+
+test("delayed Plus completion with an anaphoric next reset preserves the official next-day window", () => {
+  const text = "Plus reset got a bit stuck, but done now. Tomorrow there is another one to celebrate the holidays. Lands by 4pm PST.";
+  const post = completedPost("2136995950824673692", text, futureSignal("official_notice", {
+    confidence: 0.98,
+    evidenceQuote: "Tomorrow there is another one to celebrate the holidays. Lands by 4pm PST.",
+    expiresAt: "2026-12-28T08:00:00.000Z",
+    temporal: {
+      status: "resolved", version: "tibo-temporal-v10", temporalExpression: "Tomorrow ... by 4pm PST",
+      temporalKind: "relative_day", temporalPrecision: "range", timezone: "PST", confidence: 0.95,
+      expectedStartAt: "2026-12-27T08:00:00.000Z", expectedEndAt: "2026-12-28T00:00:00.000Z", resolutionSource: "deterministic",
+    },
+  }), "2026-12-27T01:21:52.798Z");
+  Object.assign(post, { is_quote: true, is_reply: false, quote_author_handle: "@thsottiaux", quote_tweet_url: "https://x.com/thsottiaux/status/2136950463580999714", quote_context_text: "It is time", classification_source: "manual", verification_status: "confirmed", expires_at: "2026-12-28T08:00:00.000Z" });
+  const now = new Date("2026-12-27T02:04:00.000Z");
+  const data = getLocalRadarData({ calculationNow: now, activeTiboSignals: [post], recentTiboSignals: [post], formalTiboResets: [post as unknown as FormalTiboResetSignal], codexRecoveryObservations: monitorRecoveryObservationsFor([post]).map(r => ({ ...r, observedAt: "2026-12-27T01:22:27.429Z" })) });
+  assert.equal(getActiveOfficialNotice(data, null, now)?.id, "2136995950824673692#secondary");
+});
+
+test("one history entry per monitored reset when completion also cites its follow-up notice", () => {
+  const first = completedPost("2136595292728484104", "Mostly propagated. Second reset landing tomorrow by 4pm PST. Enjoy the holidays.", futureSignal("official_notice", {
+    confidence: 0.98, evidenceQuote: "Second reset landing tomorrow by 4pm PST", expiresAt: "2026-12-27T08:00:00.000Z",
+    temporal: { status: "resolved", version: "tibo-temporal-v10", temporalExpression: "tomorrow by 4pm PST", temporalKind: "relative_day", temporalPrecision: "range", timezone: "PST", confidence: 0.95, expectedStartAt: "2026-12-26T08:00:00.000Z", expectedEndAt: "2026-12-27T00:00:00.000Z", resolutionSource: "deterministic" },
+  }), "2026-12-25T22:49:48.464Z");
+  const second = completedPost("2136995950824673692", "Plus reset got a bit stuck, but done now. Tomorrow there is another one to celebrate the holidays. Lands by 4pm PST.", null, "2026-12-27T01:21:52.798Z");
+  Object.assign(first,{ is_quote: true, is_reply: false, quote_author_handle: "@thsottiaux", quote_tweet_url:"https://x.com/thsottiaux/status/2136547424890200433", quote_context_text:"Reset lands before 1pm PST today. Hope you have a fabulous day.", classification_source: "manual", verification_status: "confirmed" });
+  Object.assign(second,{ is_quote: true, is_reply: false, quote_author_handle: "@thsottiaux", quote_tweet_url:"https://x.com/thsottiaux/status/2136950463580999714", quote_context_text:"It is time", classification_source:"manual", verification_status:"confirmed" });
+  const prior: ActiveTiboSignal={tweet_id:"2136547424890200433",tweet_created_at:"2026-12-25T19:39:35.882Z",text:"Reset lands before 1pm PST today. Hope you have a fabulous day.",tweet_url:"https://x.com/thsottiaux/status/2136547424890200433",signal_type:"official_notice",confidence:0.99,verification_status:"confirmed",classification_source:"manual"};
+  const follow: ActiveTiboSignal={tweet_id:"2136950577896870018",tweet_created_at:"2026-12-26T22:21:35.049Z",text:"Give it 15 mins, should be all set",tweet_url:"https://x.com/thsottiaux/status/2136950577896870018",signal_type:"official_notice",confidence:0.99,verification_status:"confirmed",classification_source:"manual"};
+  const recs=monitorRecoveryObservationsFor([first,second]).map((r,i)=>({...r,status:"confirmed" as const, observedAt:i===0?"2026-12-25T22:50:21.551Z":"2026-12-27T01:22:27.429Z",previousObservedAt:i===0?"2026-12-25T22:40:21.575Z":"2026-12-27T01:16:27.358Z"}));
+  const estimates=[
+    buildResetExecutionEstimate({resetEventKey:"usage-reset-"+recs[0].id,tiboAnnouncedAt:prior.tweet_created_at,tiboPrimaryTweetId:first.tweet_id,officialNoticeTweetId:prior.tweet_id,officialNoticeAt:prior.tweet_created_at,tiboSourceTweetIds:[prior.tweet_id,first.tweet_id],usageObservation:recs[0]}),
+    buildResetExecutionEstimate({resetEventKey:"usage-reset-"+recs[1].id,tiboAnnouncedAt:first.tweet_created_at,tiboPrimaryTweetId:second.tweet_id,officialNoticeTweetId:first.tweet_id+"#secondary",officialNoticeAt:first.tweet_created_at,tiboSourceTweetIds:[first.tweet_id+"#secondary",follow.tweet_id,second.tweet_id],usageObservation:recs[1]}),
+  ].filter((r): r is NonNullable<typeof r>=>Boolean(r));
+  const now=new Date("2026-12-27T02:04:00.000Z");
+  const data=getLocalRadarData({calculationNow:now,activeTiboSignals:[prior,first,follow,second],recentTiboSignals:[prior,first,follow,second],formalTiboResets:[first,second] as unknown as FormalTiboResetSignal[],codexRecoveryObservations:recs,resetExecutionEstimates:estimates});
+  const history=toPublicRadarSnapshot(data,"ja",{calculationNow:now}).viewModel.recentHistory;
+  const current=history.filter(h=>h.resetAt==="2026-12-27T01:22:27.429Z");
+  assert.equal(current.length,1);
+  assert.equal(current[0]?.key,"usage-reset-"+recs[1].id);
+});
