@@ -551,7 +551,7 @@ test("heartbeat retains only numeric allowlisted DOM discovery counts", () => {
   const now = new Date("2026-12-30T00:00:00.000Z");
   const payload = buildHeartbeatRecord({lastScanSummary: {
     articleCount: 4, currentUrl: "https://x.com/thsottiaux", selectorVersion: "v1.18",
-    scanTimestamp: now.toISOString(), bodyDiscoveryCounts: {direct: 2, hidden: 999999, outside: -3, secret: "private data"},
+    scanTimestamp: now.toISOString(), bodyDiscoveryCounts: {direct: 2, hidden: 999999, outside: -3, hidden_content_shared: 5, hidden_aria: 2, secret: "private data"},
   }}, null, now);
-  assert.deepEqual(payload.last_scan_summary?.bodyDiscoveryCounts, {direct:2, hidden:10000, outside:0});
+  assert.deepEqual(payload.last_scan_summary?.bodyDiscoveryCounts, {direct:2, hidden:10000, outside:0, hidden_content_shared:5, hidden_aria:2});
 });

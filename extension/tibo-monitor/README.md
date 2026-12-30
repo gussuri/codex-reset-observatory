@@ -70,3 +70,6 @@ X (旧Twitter) 上で Tibo 氏（`@thsottiaux`）の投稿をリアルタイム�
 
 ### v1.0.12
 Reload the unpacked extension in chrome://extensions, then reload the existing profile and replies tabs. Selector v1.19-background-body-discovery accepts a unique owned language body inside a header-adjacent wrapper, including layout-suppressed background tabs while rejecting explicitly hidden content. Heartbeats include bounded body discovery counts for Tibo articles only, never DOM or text.
+
+### v1.0.13
+Distinguishes body-local hiding from hiding shared with the verified post header, reporting bounded reason codes for attributes, CSS display, visibility and content-visibility. These diagnostics do not change which posts are eligible. Reload the existing unpacked extension and monitored tabs after updating.

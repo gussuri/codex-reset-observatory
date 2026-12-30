@@ -212,7 +212,7 @@ test("new layout finds only a unique owned body within the header-adjacent wrapp
       [true, "Visible reply", "wrapped"],
       [true, "Wrapped post\nSecond line", "wrapped"],
       [false, "", "no_candidate"],
-      [false, "", "hidden"],
+      [false, "", "hidden_attribute"],
       [false, "", "ambiguous"],
       [true, "Own text", "wrapped"],
       [false, "", "outside"],
@@ -247,7 +247,37 @@ test("background tab retains structurally verified text when layout boxes are su
     });
     assert.deepEqual(rows, [
       ["background", "Background post"],
-      ["hidden", ""], ["hidden", ""], ["hidden", ""], ["hidden", ""],
+      ["hidden_attribute", ""], ["hidden_display", ""], ["hidden_visibility", ""], ["hidden_content", ""],
     ]);
   } finally {await browser.close();}
+});test("hidden post diagnostics distinguish body-local blockers from a common timeline ancestor", async () => {
+  const browser = await chromium.launch({headless:true});
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<main>' + [
+      post("thsottiaux", completion, '<div dir="auto" lang="en" hidden>Hidden attribute</div>'),
+      post("thsottiaux", notice, '<div aria-hidden="true"><div dir="auto" lang="en">Hidden aria</div></div>'),
+      post("thsottiaux", notice, '<div style="display:none"><div dir="auto" lang="en">Hidden display</div></div>'),
+      post("thsottiaux", notice, '<div style="visibility:hidden"><div dir="auto" lang="en">Hidden visibility</div></div>'),
+      post("thsottiaux", notice, '<div style="content-visibility:hidden"><div dir="auto" lang="en">Hidden content</div></div>'),
+      '<section style="visibility:hidden">' + post("thsottiaux", notice, '<div dir="auto" lang="en">Shared visibility</div>') + '</section>',
+      '<section aria-hidden="true">' + post("thsottiaux", notice, '<div dir="auto" lang="en">Shared aria</div>') + '</section>',
+      '<section style="content-visibility:hidden">' + post("thsottiaux", notice, '<div dir="auto" lang="en">Shared content</div>') + '</section>',
+    ].join("") + '</main>');
+    await page.addScriptTag({content: monitorSource});
+    const rows = await page.evaluate(() => {
+      const {TiboMonitorScan: scan} = window as typeof window & {TiboMonitorScan: {
+        getTimelineArticles(root: Document): Element[];
+        getTweetTextState(article: Element): {text: string};
+        readTimelinePost(article: Element): {bodyDiscovery: string};
+      }};
+      Object.defineProperty(document, "visibilityState", {value: "hidden", configurable: true});
+      return scan.getTimelineArticles(document).map(article => [scan.readTimelinePost(article).bodyDiscovery, scan.getTweetTextState(article).text]);
+    });
+    assert.deepEqual(rows, [
+      ["hidden_attribute", ""], ["hidden_aria", ""], ["hidden_display", ""],
+      ["hidden_visibility", ""], ["hidden_content", ""], ["hidden_visibility_shared", ""],
+      ["hidden_aria_shared", ""], ["hidden_content_shared", ""],
+    ]);
+  } finally { await browser.close(); }
 });

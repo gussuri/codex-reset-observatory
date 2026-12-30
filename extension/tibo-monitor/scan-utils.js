@@ -206,7 +206,8 @@
   }
 
   function discoverNewBody(article) {
-    const sibling = getNewPostHeader(article)?.nextElementSibling;
+    const header = getNewPostHeader(article);
+    const sibling = header?.nextElementSibling;
     if (!sibling) return { body: null, status: "no_sibling" };
     // X may wrap the author body or use an inline element for short text.
     // Only accept a uniquely identified, visible, owned body within the
@@ -217,18 +218,29 @@
       : Array.from(sibling.querySelectorAll(selector));
     const isOwned = (body) => body.closest("article") === article && !body.closest(NEW_QUOTE);
     const owned = candidates.filter(isOwned);
-    const notExplicitlyHidden = (body) => {
-      if (body.closest('[hidden], [aria-hidden="true"]')) return false;
+    // Distinguish body-local hiding from hiding shared with its verified
+    // header. Record only bounded reason codes, not DOM or style values.
+    // Do not change the collection decision based on these diagnostics.
+    const hiddenReason = (body) => {
+      const scoped = (reason, node) => node.contains(header) ? reason + "_shared" : reason;
+      const explicit = body.closest('[hidden], [aria-hidden="true"]');
+      if (explicit) return scoped(explicit.hasAttribute("hidden") ? "hidden_attribute" : "hidden_aria", explicit);
       const view = body.ownerDocument?.defaultView;
-      if (!view) return false;
-      for (let element = body; element; element = element.parentElement) {
+      if (!view) return "hidden_view";
+      const ancestors = [];
+      for (let element = body; element; element = element.parentElement) ancestors.push(element);
+      // Check from the root so inherited visibility is attributed to its
+      // actual shared ancestor, rather than every child of that ancestor.
+      for (const element of ancestors.reverse()) {
         const style = view.getComputedStyle(element);
-        if (style.display === "none" || style.visibility === "hidden"
-          || style.visibility === "collapse" || style.contentVisibility === "hidden") return false;
+        if (style.display === "none") return scoped("hidden_display", element);
+        if (style.visibility === "hidden" || style.visibility === "collapse") return scoped("hidden_visibility", element);
+        if (style.contentVisibility === "hidden") return scoped("hidden_content", element);
       }
-      return true;
+      return null;
     };
-    const eligible = owned.filter(notExplicitlyHidden);
+    const ownership = owned.map(body => ({body, reason: hiddenReason(body)}));
+    const eligible = ownership.filter(candidate => !candidate.reason).map(candidate => candidate.body);
     const visible = eligible.filter((body) => body.getClientRects().length > 0);
     // A background X tab can keep the verified author body in the DOM while
     // Chrome skips its layout boxes. Do not require rectangles in this case;
@@ -240,7 +252,10 @@
     if ((background ? eligible : visible).length > 1) return { body: null, status: "ambiguous" };
     if (visible.length === 1) return { body: visible[0], status: visible[0] === sibling ? "direct" : "wrapped" };
     if (eligible.length > 0) return { body: null, status: "rectless" };
-    if (owned.length > 0) return { body: null, status: "hidden" };
+    if (owned.length > 0) {
+      const reasons = new Set(ownership.map(candidate => candidate.reason));
+      return { body: null, status: reasons.size === 1 ? ownership[0].reason : "hidden" };
+    }
     const elsewhere = Array.from(article.querySelectorAll(selector)).some(isOwned);
     return { body: null, status: elsewhere ? "outside" : "no_candidate" };
   }
