@@ -616,6 +616,11 @@ function getTiboHistoryCursorKey(cursor: TiboHistoryCursor) {
 export const CANONICAL_TIBO_HISTORY_SIGNAL_FILTER = [
   "signal_type.in.(official_notice,reset_executed,teaser)",
   "and(signal_type.eq.irrelevant,text.ilike.*banked*)",
+  // Retain pause-only posts for the forecast overlay, not as reset events.
+  "and(signal_type.eq.irrelevant,text.ilike.*no more resets for*)",
+  "and(signal_type.eq.irrelevant,text.ilike.*no resets for*)",
+  "and(signal_type.eq.irrelevant,text.ilike.* reset for*)",
+  "and(signal_type.eq.irrelevant,text.ilike.*reset again for*)",
   "and(signal_type.eq.irrelevant,verification_status.eq.rejected)",
 ].join(",");
 

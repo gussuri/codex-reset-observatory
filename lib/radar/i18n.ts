@@ -176,6 +176,11 @@ export const UI_TRANSLATIONS: Record<string, Record<Locale, string>> = {
     en: "Because GPT-6 Astra was just released, we are forecasting a higher reset probability than usual.",
     zh: "由于 GPT-6 Astra 刚刚发布，我们预测重置概率将高于平时。",
   },
+  outlookResetPause: {
+    ja: "Tibo氏がしばらくリセットを行わない旨を示唆したため、通常の予測より一時的に確率を低くしています。期間は確定していません。",
+    en: "Tibo indicated that resets would pause for a while. The forecast is temporarily reduced; the duration is not confirmed.",
+    zh: "Tibo 暗示重置将暂停一段时间，因此暂时下调预测概率。具体期限尚未确定。",
+  },
   outlookStrongTeaser: {
     ja: "リセットを示唆する投稿が確認されています。通常時よりリセットの見込みが高まっています。",
     en: "A post suggesting a reset has been confirmed. The outlook is higher than usual.",

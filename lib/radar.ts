@@ -572,7 +572,9 @@ export function getRadarViewModel(
       null,
     regularResetForecast,
     activeWindow,
-    reasoningSummary: getLocalProbabilityReason(
+    reasoningSummary: probabilityCalculation.resetPauseAdjustment
+      ? translateUI("outlookResetPause", locale)
+      : getLocalProbabilityReason(
       source,
       probability24h,
       probability48h,

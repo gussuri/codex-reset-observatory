@@ -1846,6 +1846,7 @@ type DisplayProbabilityModelContext = {
   stableShadow?: unknown;
   majorModelReleaseAdjustment?: MajorModelReleaseAdjustment;
   randomElapsedDiagnostics?: DisplayElapsedDiagnostics | null;
+  resetPauseAdjustment?: import("./resetPauseProbability").ResetPauseAdjustment;
 };
 
 export type DisplayHazardBin = {
@@ -2155,6 +2156,10 @@ export function getDisplayProbabilityReason(
 
   if (resolvedOfficialNotice) {
     return getOfficialNoticeTimingReason(locale);
+  }
+
+  if (publishedCalculation?.resetPauseAdjustment) {
+    return translateUI("outlookResetPause", locale);
   }
 
   const environment = resolvedSignalEvaluation.environment;

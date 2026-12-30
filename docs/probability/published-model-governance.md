@@ -240,3 +240,12 @@ model constant、adoption timestamp、boundary status、mode、gate status、cal
 
 From 2026-12-24 13:40 UTC, the operator-approved untimed teaser forecast policy `untimed-teaser-full24-decay48-v1` uses the same ordinary and strength odds multipliers as fully covered timed formal teasers for the first 24 hours from posting. The adjustment tapers linearly from 24 to 48 hours, even when the original active flag expires at 24 hours; only already-collected recent primary untimed teasers are considered. A subsequent reset, rejection or future creation time suppresses the boost. Timed, official and contextual reply handling is unchanged. Historical as-of calculations before the boundary and the underlying adaptive survival hazard remain unchanged. The policy is logged in the adaptive forecast audit; comparisons should distinguish forecasts under this new policy from older forecasts. This is an operator-selected policy, not a newly validated calibration.
 From 2026-12-24 14:00 UTC, `untimed-teaser-floor50-70-v2` retains the v1 odds multipliers and adds an operator-selected minimum of 50% (24h) and 70% (48h) for eligible strong primary untimed teasers. The extra probability uplift (not the entire probability) stays at full strength for the first 24 hours and tapers linearly to zero at 48 hours. Existing probabilities above the floors are never reduced; 12h/72h stay ordered. The floor is applied once to each survival-model forecast, including its fallback, and is suppressed when an official notice or timed reallocation takes precedence. Weak, reply-only, rejected, expired, and superseded teasers do not gain a floor. The historical policy boundary and adaptive audit record distinguish v1 from v2. The floor is a prospective operator policy, not empirical calibration.
+
+## 2026-12-30: 明示的なリセット休止の一時補正
+
+`explicit-reset-pause-v1` は既存の公開モデル選択後に適用する運用上の補正であり、新たな学習済みモデルではない。適用開始は 2026-12-30T03:19:20Z。確認された正規リセットに紐づく「しばらく最後」等の明示表現、または将来の休止を明示した本人投稿を対象とする。単なる過去のリセット不足への言及、拒否・未観測・無関係な投稿は対象外。新たな公式予告や信頼できる匂わせ、次のランダムリセットがあれば解除する。
+
+- 初日：累積ハザードを 0.25 倍にする。確率は `1 - (1-p)^m` で変換する。
+- 24 時間以後：補正係数を 168 時間まで線形に 1 倍へ戻す。これは告知された休止期間ではなく、暫定ヒューリスティックの有効範囲。
+- 12/24/48/72 時間の順序を維持、正規リセット履歴・学習データは変更しない。公開理由文に日英中で補正を明記し、予測ログの `resetPauseAdjustment` に根拠・倍率・補正前の確率を記録する。
+- 2026-12-30 の実データでは、24 時間 38.5% → 11.5%、48 時間 68.3% → 25.0%。これは精度改善を統計的に実証した結果ではない。

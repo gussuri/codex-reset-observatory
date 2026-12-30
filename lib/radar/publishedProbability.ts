@@ -81,6 +81,7 @@ import {
 import type { RadarData, WindowEventLike } from "./types";
 import type { CanonicalResetHistoryContext } from "./tiboHistory";
 import { getLastRecoveryResetAt } from "./recoveryBoundary";
+import { applyResetPauseAdjustment, type ResetPauseAdjustment } from "./resetPauseProbability";
 
 export type PublishedProbabilitySource =
   | "calibrated"
@@ -401,6 +402,7 @@ export type PublishedProbabilityCalculation = {
   adaptiveRegimeSurvival?: AdaptiveRegimeSurvivalProbabilityResult | null;
   adaptiveRegimeSurvivalV3?: AdaptiveRegimeSurvivalV3ProbabilityResult | null;
   majorModelReleaseAdjustment: MajorModelReleaseAdjustment;
+  resetPauseAdjustment?: ResetPauseAdjustment;
 };
 
 export function isValidNextGenerationBPrediction(
@@ -1242,7 +1244,10 @@ export function calculatePublishedProbability(
           adaptiveRegimeSurvivalReadoptionAt: resolvedPublishedAdaptiveRegimeSurvivalReadoptionAt,
           adaptiveRegimeSurvivalV3AdoptionAt: resolvedPublishedAdaptiveRegimeSurvivalV3AdoptionAt,
         });
-        const selected = { ...selection, adaptiveRegimeSurvival, adaptiveRegimeSurvivalV3, publicPeriod };
+        const selected = applyResetPauseAdjustment(
+          { ...selection, adaptiveRegimeSurvival, adaptiveRegimeSurvivalV3, publicPeriod },
+          data, calculationNow, Boolean(probabilityOfficialNotice), calculationOptions.staticHistory, calculationOptions.canonicalHistoryContext,
+        );
         if (runtime.logFallback !== false) logPublishedProbabilityFallback(selected);
         return selected;
       }
@@ -1424,7 +1429,10 @@ export function calculatePublishedProbability(
     adaptiveRegimeSurvivalReadoptionAt: resolvedPublishedAdaptiveRegimeSurvivalReadoptionAt,
     adaptiveRegimeSurvivalV3AdoptionAt: resolvedPublishedAdaptiveRegimeSurvivalV3AdoptionAt,
   });
-  const selected = { ...selection, adaptiveRegimeSurvival, adaptiveRegimeSurvivalV3, publicPeriod };
+  const selected = applyResetPauseAdjustment(
+    { ...selection, adaptiveRegimeSurvival, adaptiveRegimeSurvivalV3, publicPeriod },
+    data, calculationNow, Boolean(probabilityOfficialNotice), calculationOptions.staticHistory, calculationOptions.canonicalHistoryContext,
+  );
   if (runtime.logFallback !== false) logPublishedProbabilityFallback(selected);
   return selected;
 }

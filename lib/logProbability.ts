@@ -675,6 +675,7 @@ export function buildProbabilityDebugInfo(
                 ? publishedProbability?.broadBankedV2?.randomContinuous.regimeMultiplierPolicyVersion ?? null
                 : publishedB?.regimeMultiplierPolicyVersion ?? null,
             majorModelReleaseAdjustment: publishedProbability.majorModelReleaseAdjustment,
+            ...(publishedProbability.resetPauseAdjustment ? { resetPauseAdjustment: publishedProbability.resetPauseAdjustment } : {}),
             adaptiveRegimeSurvivalAudit:
               publishedProbability.adaptiveRegimeSurvivalV3?.audit
               ?? publishedProbability.adaptiveRegimeSurvival?.audit
