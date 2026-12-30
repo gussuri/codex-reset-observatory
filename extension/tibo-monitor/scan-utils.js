@@ -205,11 +205,48 @@
     };
   }
 
+  function discoverNewBody(article) {
+    const sibling = getNewPostHeader(article)?.nextElementSibling;
+    if (!sibling) return { body: null, status: "no_sibling" };
+    // X may wrap the author body or use an inline element for short text.
+    // Only accept a uniquely identified, visible, owned body within the
+    // immediate header-adjacent sibling. Never search other post regions.
+    const selector = 'div[dir="auto"][lang], span[dir="auto"][lang]';
+    const candidates = sibling.matches(selector)
+      ? [sibling]
+      : Array.from(sibling.querySelectorAll(selector));
+    const isOwned = (body) => body.closest("article") === article && !body.closest(NEW_QUOTE);
+    const owned = candidates.filter(isOwned);
+    const notExplicitlyHidden = (body) => {
+      if (body.closest('[hidden], [aria-hidden="true"]')) return false;
+      const view = body.ownerDocument?.defaultView;
+      if (!view) return false;
+      for (let element = body; element; element = element.parentElement) {
+        const style = view.getComputedStyle(element);
+        if (style.display === "none" || style.visibility === "hidden"
+          || style.visibility === "collapse" || style.contentVisibility === "hidden") return false;
+      }
+      return true;
+    };
+    const eligible = owned.filter(notExplicitlyHidden);
+    const visible = eligible.filter((body) => body.getClientRects().length > 0);
+    // A background X tab can keep the verified author body in the DOM while
+    // Chrome skips its layout boxes. Do not require rectangles in this case;
+    // still reject explicitly hidden content and ambiguous candidate bodies.
+    const background = article.ownerDocument?.visibilityState === "hidden";
+    if (background && eligible.length === 1 && visible.length === 0) {
+      return { body: eligible[0], status: "background" };
+    }
+    if ((background ? eligible : visible).length > 1) return { body: null, status: "ambiguous" };
+    if (visible.length === 1) return { body: visible[0], status: visible[0] === sibling ? "direct" : "wrapped" };
+    if (eligible.length > 0) return { body: null, status: "rectless" };
+    if (owned.length > 0) return { body: null, status: "hidden" };
+    const elsewhere = Array.from(article.querySelectorAll(selector)).some(isOwned);
+    return { body: null, status: elsewhere ? "outside" : "no_candidate" };
+  }
+
   function getNewBodyElement(article) {
-    const body = getNewPostHeader(article)?.nextElementSibling;
-    return body?.matches(NEW_BODY) && body.closest("article") === article
-      && !body.closest('[hidden], [aria-hidden="true"]') && body.getClientRects().length > 0
-      ? body : null;
+    return discoverNewBody(article).body;
   }
 
   function resolveSnowflakeTimestamp(id, now) {
@@ -231,11 +268,13 @@
       const datetime = time
         ? (time.getAttribute("datetime") || "")
         : resolveSnowflakeTimestamp(fields.tweetId, now);
+      const discovery = discoverNewBody(article);
       return {
         tweetId: isTibo ? fields.tweetId : null,
         datetime,
         hasTime: Boolean(fields.link),
-        hasText: Boolean(getNewBodyElement(article)),
+        hasText: Boolean(discovery.body),
+        bodyDiscovery: discovery.status,
       };
     }
     const time = article.querySelector("time");
@@ -246,6 +285,7 @@
       datetime: time?.getAttribute("datetime") || "",
       hasTime: Boolean(time),
       hasText: Boolean(article.querySelector('div[data-testid="tweetText"]')),
+      bodyDiscovery: article.querySelector('div[data-testid="tweetText"]') ? "legacy" : "legacy_missing",
     };
   }
 

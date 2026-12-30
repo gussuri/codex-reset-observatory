@@ -133,11 +133,11 @@ test("unpacked extension sends a new-layout post and a grouped reply through the
       const uri = new URL(route.request().url());
       if (uri.origin !== "https://x.com") return route.abort();
       const html = uri.pathname === "/thsottiaux"
-        ? post("thsottiaux", completion, '<div dir="auto" lang="en">Fixture primary post</div>')
+        ? post("thsottiaux", completion, '<div class="post-body-wrapper"><div dir="auto" lang="en">Fixture primary post</div></div>')
           + post("someone", "2134413765903069227", '<div dir="auto" lang="en">Must not send</div>')
         : '<ul>' + groupedReply(
             entry("someone", "2134413765903069222", '<div dir="auto" lang="en">Fixture parent</div>'),
-            entry("thsottiaux", "2134413765903069225", '<div dir="auto" lang="en">Fixture reply</div>'),
+            entry("thsottiaux", "2134413765903069225", '<div class="post-body-wrapper"><span dir="auto" lang="en">Fixture reply</span></div>'),
           ) + '<li data-index="1"><div class="flex flex-col">'
           + entry("thsottiaux", "2134413765903069226", '<div dir="auto" lang="en">Unknown relation</div>')
           + '</div></li></ul>';
@@ -179,5 +179,75 @@ test("new X structural post proof works without a semantic main or role=none", a
       return scan.getTimelineArticles(document).map(article => ({id: scan.readTimelinePost(article, Date.parse("2026-12-20T00:30:00.000Z")).tweetId, quote: scan.extractQuoteMetadata(article).quoteTweetUrl}));
     });
     assert.deepEqual(rows, [{id: completion, quote: `https://x.com/thsottiaux/status/${notice}`}, {id: null, quote: null}]);
+  } finally {await browser.close();}
+});
+
+test("new layout finds only a unique owned body within the header-adjacent wrapper", async () => {
+  const browser = await chromium.launch({headless: true});
+  try {
+    const page = await browser.newPage();
+    const quote = '<div data-slot="embedded-tweet-frame"><article><div dir="auto" lang="en">Quoted text</div></article></div>';
+    const wrap = (body: string) => '<div class="body-wrapper">' + body + '</div>';
+    await page.setContent('<main>' + [
+      post("thsottiaux", completion, wrap('<span dir="auto" lang="en">Visible reply</span>')),
+      post("thsottiaux", notice, wrap('<div><div dir="auto" lang="en">Wrapped post<br>Second line</div></div>')),
+      post("thsottiaux", notice, wrap(quote)),
+      post("thsottiaux", notice, wrap('<div dir="auto" lang="en" hidden>Hidden text</div>')),
+      post("thsottiaux", notice, wrap('<div dir="auto" lang="en">Candidate one</div><div dir="auto" lang="en">Candidate two</div>')),
+      post("thsottiaux", notice, wrap('<div dir="auto" lang="en">Own text</div>' + quote)),
+      post("thsottiaux", notice, '<div></div>', '<div dir="auto" lang="en">Unrelated text outside header/body group</div>'),
+    ].join("") + '</main>');
+    await page.addScriptTag({content: monitorSource});
+    const rows = await page.evaluate(() => {
+      const {TiboMonitorScan: scan} = window as typeof window & {TiboMonitorScan: {
+        getTimelineArticles(root: Document): Element[];
+        getTweetTextState(article: Element): {text: string};
+        readTimelinePost(article: Element): {hasText: boolean; bodyDiscovery: string};
+      }};
+      return scan.getTimelineArticles(document).map(article => [
+        scan.readTimelinePost(article).hasText, scan.getTweetTextState(article).text, scan.readTimelinePost(article).bodyDiscovery,
+      ]);
+    });
+    assert.deepEqual(rows, [
+      [true, "Visible reply", "wrapped"],
+      [true, "Wrapped post\nSecond line", "wrapped"],
+      [false, "", "no_candidate"],
+      [false, "", "hidden"],
+      [false, "", "ambiguous"],
+      [true, "Own text", "wrapped"],
+      [false, "", "outside"],
+    ]);
+  } finally { await browser.close(); }
+});
+test("background tab retains structurally verified text when layout boxes are suppressed", async () => {
+  const browser = await chromium.launch({headless:true});
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<main>' + [
+      post("thsottiaux", completion, '<div dir="auto" lang="en" data-background-body>Background post</div>'),
+      post("thsottiaux", notice, '<div dir="auto" lang="en" hidden>Hidden post</div>'),
+      post("thsottiaux", notice, '<div style="display:none"><div dir="auto" lang="en">CSS hidden</div></div>'),
+      post("thsottiaux", notice, '<div style="visibility:hidden"><div dir="auto" lang="en">Invisible</div></div>'),
+      post("thsottiaux", notice, '<div style="content-visibility:hidden"><div dir="auto" lang="en">Content hidden</div></div>'),
+    ].join("") + '</main>');
+    await page.addScriptTag({content: monitorSource});
+    const rows = await page.evaluate(() => {
+      const {TiboMonitorScan: scan} = window as typeof window & {TiboMonitorScan: {
+        getTimelineArticles(root: Document): Element[];
+        getTweetTextState(article: Element): {text: string};
+        readTimelinePost(article: Element): {hasText: boolean; bodyDiscovery: string};
+      }};
+      Object.defineProperty(document, "visibilityState", {value: "hidden", configurable: true});
+      for (const node of Array.from(document.querySelectorAll('[dir="auto"][lang]'))) {
+        Object.defineProperty(node, "getClientRects", {value: Array.prototype.slice.bind([])});
+      }
+      return scan.getTimelineArticles(document).map(article => [
+        scan.readTimelinePost(article).bodyDiscovery, scan.getTweetTextState(article).text,
+      ]);
+    });
+    assert.deepEqual(rows, [
+      ["background", "Background post"],
+      ["hidden", ""], ["hidden", ""], ["hidden", ""], ["hidden", ""],
+    ]);
   } finally {await browser.close();}
 });

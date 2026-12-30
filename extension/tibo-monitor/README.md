@@ -67,3 +67,6 @@ X (旧Twitter) 上で Tibo 氏（`@thsottiaux`）の投稿をリアルタイム�
 ### v1.0.10: 構造に基づく投稿検出
 
 監視ページの main 要素や article の role に変更があっても、投稿ヘッダー・本人ハンドル・永続リンク・本文の構造から検出します。引用内の入れ子投稿は独立した投稿として送信しません。新しい診断マーカーは `v1.17-structural-post-discovery` です。ページがログイン要求や空画面のままの場合は取得できないため、30分間解析成功がない場合はサーバーの監視ヘルスが異常として通知します。
+
+### v1.0.12
+Reload the unpacked extension in chrome://extensions, then reload the existing profile and replies tabs. Selector v1.19-background-body-discovery accepts a unique owned language body inside a header-adjacent wrapper, including layout-suppressed background tabs while rejecting explicitly hidden content. Heartbeats include bounded body discovery counts for Tibo articles only, never DOM or text.

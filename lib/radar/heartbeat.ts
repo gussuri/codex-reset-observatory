@@ -2,6 +2,7 @@ export interface HeartbeatScanSummary {
   articleCount: number;
   timeElementCount: number;
   tweetTextCount: number;
+  bodyDiscoveryCounts?: Record<string, number>;
   nonEmptyTweetTextCount: number;
   matchingTiboStatusCount: number;
   translatedTweetCount: number;
@@ -33,6 +34,7 @@ export interface HeartbeatTimelineDiagnostic {
   scanSequence?: number;
   articleCount?: number;
   matchingTiboStatusCount?: number;
+  bodyDiscoveryCounts?: Record<string, number>;
   parseSuccessCount?: number;
   selectorVersion?: string;
   recoveryStatus?: string;
@@ -149,6 +151,22 @@ function normalizeCount(value: unknown): number {
   return Number.isFinite(number) ? Math.max(0, Math.min(10_000, Math.floor(number))) : 0;
 }
 
+const BODY_DISCOVERY_STATES = [
+  "direct", "wrapped", "no_sibling", "no_candidate", "outside", "hidden", "rectless", "background", "ambiguous", "legacy", "legacy_missing",
+];
+
+function normalizeBodyDiscoveryCounts(value: unknown): Record<string, number> | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const source = value as Record<string, unknown>;
+  const counts: Record<string, number> = {};
+  for (const status of BODY_DISCOVERY_STATES) {
+    if (Object.prototype.hasOwnProperty.call(source, status)) {
+      counts[status] = normalizeCount(source[status]);
+    }
+  }
+  return Object.keys(counts).length ? counts : null;
+}
+
 function normalizeRecoveryStatus(value: unknown): string {
   const status = String(value || "");
   return SAFE_RECOVERY_STATES.has(status) ? status : "not_attempted";
@@ -191,6 +209,7 @@ function normalizeTimelineDiagnostics(value: unknown): HeartbeatTimelineDiagnost
         ? scanTimestamp
         : null;
     }
+    const bodyDiscoveryCounts = normalizeBodyDiscoveryCounts(diagnostic.bodyDiscoveryCounts);
     const selectorVersionValue = String(diagnostic.selectorVersion || "unknown").slice(0, 100);
     result[timeline] = {
       sourceTimeline: timeline,
@@ -203,6 +222,7 @@ function normalizeTimelineDiagnostics(value: unknown): HeartbeatTimelineDiagnost
       scanSequence: Math.min(1_000_000_000, normalizeCount(diagnostic.scanSequence)),
       articleCount: normalizeCount(diagnostic.articleCount),
       matchingTiboStatusCount: normalizeCount(diagnostic.matchingTiboStatusCount),
+      ...(bodyDiscoveryCounts ? { bodyDiscoveryCounts } : {}),
       parseSuccessCount,
       selectorVersion: /^[-A-Za-z0-9_.]+$/.test(selectorVersionValue)
         ? selectorVersionValue
@@ -236,6 +256,7 @@ function normalizeScanSummary(value: unknown): HeartbeatScanSummary | null {
   if (!/^[-A-Za-z0-9_.]+$/.test(selectorVersion) || !scanTimestamp) return null;
 
   const timelineDiagnostics = normalizeTimelineDiagnostics(summary.timelineDiagnostics);
+  const bodyDiscoveryCounts = normalizeBodyDiscoveryCounts(summary.bodyDiscoveryCounts);
   const sessionStartedAt = normalizeSafeTimestamp(summary.sessionStartedAt);
   const documentStartedAt = normalizeSafeTimestamp(summary.documentStartedAt);
   const lastSuccessfulParseAt = normalizeSafeTimestamp(summary.lastSuccessfulParseAt);
@@ -244,6 +265,7 @@ function normalizeScanSummary(value: unknown): HeartbeatScanSummary | null {
     articleCount: normalizeCount(summary.articleCount),
     timeElementCount: normalizeCount(summary.timeElementCount),
     tweetTextCount: normalizeCount(summary.tweetTextCount),
+    ...(bodyDiscoveryCounts ? { bodyDiscoveryCounts } : {}),
     nonEmptyTweetTextCount: normalizeCount(
       Object.prototype.hasOwnProperty.call(summary, "nonEmptyTweetTextCount")
         ? summary.nonEmptyTweetTextCount

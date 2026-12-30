@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const SELECTOR_VERSION = "v1.17-structural-post-discovery";
+  const SELECTOR_VERSION = "v1.19-background-body-discovery";
   const SESSION_KEY = "tibo_session_id";
   const SESSION_STARTED_AT_KEY = "tibo_session_started_at";
   const SESSION_STARTED_ID_KEY = "tibo_session_started_for_id";
@@ -724,6 +724,7 @@
       articleCount: summary.articleCount,
       matchingTiboStatusCount: summary.matchingTiboStatusCount,
       parseSuccessCount: summary.parseSuccessCount,
+      bodyDiscoveryCounts: summary.bodyDiscoveryCounts,
       recoveryStatus: summary.recoveryStatus,
       recoveryMoveCount: summary.recoveryMoveCount,
       selectorVersion: summary.selectorVersion,
@@ -918,6 +919,7 @@
         const record = {
           hasTime: post.hasTime,
           hasTweetText: post.hasText,
+          bodyDiscovery: post.bodyDiscovery,
           hasNonEmptyTweetText,
           hasMatchingTiboStatus: Boolean(tweetId),
           isTranslated: translated,

@@ -2,12 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
 import { fetchCurrentRadarDataWithTrainingState } from "@/lib/radarFetch";
 import { invalidateRadarCache } from "@/lib/radar/cacheInvalidation";
-import { getRadarViewModel } from "@/lib/radar";
-import {
-  getActiveOfficialNotice,
-  getLocalSignalEvaluation,
-} from "@/lib/radar/probability";
-import { calculatePublishedProbability } from "@/lib/radar/publishedProbability";
+import { createRadarCalculationContext, getRadarViewModel } from "@/lib/radar";
 import { getExpectationKey } from "@/lib/radar/helpers";
 import {
   buildExperimentalProbabilityForecasts,
@@ -53,6 +48,8 @@ async function handleLogRequest(request: NextRequest) {
   }
 
   try {
+    // Configuration failures are internal errors, not degraded upstream reads.
+    const supabase = getSupabaseClient();
     const calculationNow = new Date();
     // 1. 最新の観測データをフェッチ
     const { data: rawData, trainingState } = await fetchCurrentRadarDataWithTrainingState({
@@ -61,47 +58,56 @@ async function handleLogRequest(request: NextRequest) {
       calculationNow,
     });
     
-    const signalEvaluation = getLocalSignalEvaluation(rawData, calculationNow);
-    const activeOfficialNotice = getActiveOfficialNotice(
-      rawData,
-      signalEvaluation.latestResetAt,
-      calculationNow,
-    );
-    // 2. 同じシグナル判定を使ってViewModelと保存情報を構築
+    if (rawData.data_health?.overall === "degraded" || trainingState?.status === "error") {
+      const reason = rawData.data_health?.overall === "degraded"
+        ? "upstream data health is degraded"
+        : `training state error: ${trainingState?.reason ?? "unknown"}`;
+      console.warn("Skipping prediction history persistence due to degraded data or training error", {
+        reason,
+        dataHealth: rawData.data_health,
+        trainingStateStatus: trainingState?.status,
+      });
+      return NextResponse.json(
+        { ok: false, skipped: true, reason },
+        { status: 503 },
+      );
+    }
+
+    // The public view and all logged shadows share a single canonical history
+    // projection. Building it independently for every model is CPU-intensive.
+    const calculationContext = createRadarCalculationContext(rawData, calculationNow);
     const viewModel = getRadarViewModel(
       rawData,
       "ja",
       true,
-      signalEvaluation,
+      undefined,
       calculationNow,
+      calculationContext,
+      undefined,
+      { logFallback: false, skipShadowAuditsWhenAdopted: false },
     );
-    const publishedProbability = calculatePublishedProbability(rawData, {
+    const computations = calculationContext.cachedViewModelComputations;
+    if (!computations) throw new Error("Missing radar probability calculation");
+    const { signalEvaluation, activeOfficialNotice, probabilityCalculation: publishedProbability } = computations;
+    const calculationOptions = {
       now: calculationNow,
       signalEvaluation,
       activeOfficialNotice,
       regularResetExpectedAt: viewModel.regularResetForecast.expectedAt,
-    }, { logFallback: false });
+      canonicalHistoryContext: calculationContext.canonicalHistoryContext,
+    };
     const experimentalProbabilityForecasts = buildExperimentalProbabilityForecasts(rawData, {
-      now: calculationNow,
-      signalEvaluation,
-      activeOfficialNotice,
-      regularResetExpectedAt: viewModel.regularResetForecast.expectedAt,
+      ...calculationOptions,
       calibratedProbability: publishedProbability.calibrated,
       shadowProbability: publishedProbability.rawShadow ?? publishedProbability.shadow,
     });
 
     // 3. Next-generation A/B shadows are logging-only and never run on public requests.
-    const supabase = getSupabaseClient();
     let forecastsForLogging = experimentalProbabilityForecasts;
     if (calculationNow.getTime() >= new Date(NEXT_GENERATION_FREEZE_AT).getTime()) {
       forecastsForLogging = buildNextGenerationExperimentalProbabilityForecasts({
         data: rawData,
-        calculationOptions: {
-          now: calculationNow,
-          signalEvaluation,
-          activeOfficialNotice,
-          regularResetExpectedAt: viewModel.regularResetForecast.expectedAt,
-        },
+        calculationOptions,
         existingForecasts: experimentalProbabilityForecasts,
         trainingState,
       });
@@ -123,21 +129,6 @@ async function handleLogRequest(request: NextRequest) {
     const loggedHour = new Date(calculationNow);
     loggedHour.setMinutes(0, 0, 0);
     loggedHour.setMilliseconds(0);
-
-    if (rawData.data_health?.overall === "degraded" || trainingState?.status === "error") {
-      const reason = rawData.data_health?.overall === "degraded"
-        ? "upstream data health is degraded"
-        : `training state error: ${trainingState?.reason ?? "unknown"}`;
-      console.warn("Skipping prediction history persistence due to degraded data or training error", {
-        reason,
-        dataHealth: rawData.data_health,
-        trainingStateStatus: trainingState?.status,
-      });
-      return NextResponse.json(
-        { ok: false, skipped: true, reason },
-        { status: 503 },
-      );
-    }
 
     // 6. Supabase への保存。logged_hour の最初の予測を保持し、後続実行では再利用する。
     let savedRecord: PredictionHistorySaveResult;

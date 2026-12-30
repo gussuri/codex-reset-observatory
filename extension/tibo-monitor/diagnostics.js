@@ -142,6 +142,30 @@
     return Number.isFinite(number) ? Math.max(0, Math.min(10_000, Math.floor(number))) : 0;
   }
 
+  const BODY_DISCOVERY_STATES = [
+    "direct", "wrapped", "no_sibling", "no_candidate", "outside", "hidden", "rectless", "background", "ambiguous", "legacy", "legacy_missing",
+  ];
+
+  function sanitizeBodyDiscoveryCounts(value) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+    const result = {};
+    for (const status of BODY_DISCOVERY_STATES) {
+      if (Object.prototype.hasOwnProperty.call(value, status)) {
+        result[status] = normalizeCount(value[status]);
+      }
+    }
+    return Object.keys(result).length ? result : null;
+  }
+
+  function countBodyDiscovery(records) {
+    const counts = {};
+    for (const record of records) {
+      if (!record?.hasMatchingTiboStatus || !BODY_DISCOVERY_STATES.includes(record.bodyDiscovery)) continue;
+      counts[record.bodyDiscovery] = (counts[record.bodyDiscovery] || 0) + 1;
+    }
+    return sanitizeBodyDiscoveryCounts(counts);
+  }
+
   function getTimestamp(value) {
     const timestamp = value == null ? new Date() : new Date(value);
     return Number.isNaN(timestamp.getTime()) ? new Date().toISOString() : timestamp.toISOString();
@@ -164,6 +188,7 @@
     return JSON.stringify({
       reasonCode: sanitizeReasonCode(source.reasonCode),
       counts: SUMMARY_FINGERPRINT_FIELDS.map((field) => normalizeCount(summary[field])),
+      bodyDiscoveryCounts: sanitizeBodyDiscoveryCounts(summary.bodyDiscoveryCounts),
       recoveryStatus: sanitizeRecoveryStatus(summary.recoveryStatus),
       currentUrl,
       selectorVersion,
@@ -200,6 +225,7 @@
       articleCount: count("articleCount"),
       timeElementCount: count("timeElementCount"),
       tweetTextCount: count("tweetTextCount"),
+      ...(sanitizeBodyDiscoveryCounts(source.bodyDiscoveryCounts) ? { bodyDiscoveryCounts: sanitizeBodyDiscoveryCounts(source.bodyDiscoveryCounts) } : {}),
       nonEmptyTweetTextCount:
         Object.prototype.hasOwnProperty.call(source, "nonEmptyTweetTextCount")
           ? count("nonEmptyTweetTextCount")
@@ -297,6 +323,7 @@
       articleCount: list.length,
       timeElementCount: list.filter((record) => record && record.hasTime).length,
       tweetTextCount: list.filter((record) => record && record.hasTweetText).length,
+      ...(countBodyDiscovery(list) ? { bodyDiscoveryCounts: countBodyDiscovery(list) } : {}),
       nonEmptyTweetTextCount: list.filter(
         (record) =>
           record &&
@@ -459,6 +486,9 @@
           ? Math.max(0, Math.min(cap, Math.floor(number)))
           : 0;
       }
+      const discovery = sanitizeBodyDiscoveryCounts(source.summary.bodyDiscoveryCounts);
+      if (discovery) result.summary.bodyDiscoveryCounts = discovery;
+      else delete result.summary.bodyDiscoveryCounts;
       result.summary.recoveryStatus = sanitizeRecoveryStatus(source.summary.recoveryStatus);
       result.summary.selectorVersion = truncate(source.summary.selectorVersion || "unknown", 100);
       result.summary.scanTimestamp = truncate(source.summary.scanTimestamp || "", 40);

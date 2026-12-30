@@ -546,3 +546,12 @@ test("heartbeat route treats PGRST116 error as new session (row does not exist y
     }
   }
 });
+
+test("heartbeat retains only numeric allowlisted DOM discovery counts", () => {
+  const now = new Date("2026-12-30T00:00:00.000Z");
+  const payload = buildHeartbeatRecord({lastScanSummary: {
+    articleCount: 4, currentUrl: "https://x.com/thsottiaux", selectorVersion: "v1.18",
+    scanTimestamp: now.toISOString(), bodyDiscoveryCounts: {direct: 2, hidden: 999999, outside: -3, secret: "private data"},
+  }}, null, now);
+  assert.deepEqual(payload.last_scan_summary?.bodyDiscoveryCounts, {direct:2, hidden:10000, outside:0});
+});
