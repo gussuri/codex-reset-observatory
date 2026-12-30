@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  const SELECTOR_VERSION = "v1.20-hidden-reason-diagnostics";
+  const SELECTOR_VERSION = "v1.21-background-streamed-timeline";
   const SESSION_KEY = "tibo_session_id";
   const SESSION_STARTED_AT_KEY = "tibo_session_started_at";
   const SESSION_STARTED_ID_KEY = "tibo_session_started_for_id";

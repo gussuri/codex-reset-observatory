@@ -73,3 +73,6 @@ Reload the unpacked extension in chrome://extensions, then reload the existing p
 
 ### v1.0.13
 Distinguishes body-local hiding from hiding shared with the verified post header, reporting bounded reason codes for attributes, CSS display, visibility and content-visibility. These diagnostics do not change which posts are eligible. Reload the existing unpacked extension and monitored tabs after updating.
+
+### v1.0.14
+The December 30 live capture showed a pending React server-rendered timeline (`div#S:0[hidden]`) with the matching `template#B:0` in the otherwise empty main timeline. Background tabs had received all post bodies but the replacement script had not run. The parser now accepts only a uniquely paired stream on the monitored profile/replies route, with a matching navigation permalink and uniquely owned body; generic hidden posts, duplicates, unrelated timelines, quotes, and body-local hiding remain excluded. This path does not execute the replacement script or alter the page. `background_streamed` in the heartbeat distinguishes these cases. Reload the extension and the two monitored tabs.

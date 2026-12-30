@@ -503,12 +503,13 @@ test("reports only bounded known body-discovery counts for Tibo posts", () => {
     {hasMatchingTiboStatus: true, bodyDiscovery: "outside"},
     {hasMatchingTiboStatus: true, bodyDiscovery: "hidden"},
     {hasMatchingTiboStatus: true, bodyDiscovery: "hidden_content_shared"},
+    {hasMatchingTiboStatus: true, bodyDiscovery: "background_streamed"},
     {hasMatchingTiboStatus: true, bodyDiscovery: "hidden_aria"},
     {hasMatchingTiboStatus: false, bodyDiscovery: "direct"},
     {hasMatchingTiboStatus: true, bodyDiscovery: "raw private text"},
   ], "https://x.com/thsottiaux", "v1.18", "2026-12-30T00:00:00.000Z", "profile");
   const plain = JSON.parse(JSON.stringify(summary));
-  assert.deepEqual(plain.bodyDiscoveryCounts, {direct: 1, wrapped: 1, outside: 1, hidden: 1, hidden_content_shared: 1, hidden_aria: 1});
+  assert.deepEqual(plain.bodyDiscoveryCounts, {direct: 1, wrapped: 1, outside: 1, hidden: 1, hidden_content_shared: 1, hidden_aria: 1, background_streamed: 1});
   const safe = diagnostics.sanitizeScanSummary({...plain, bodyDiscoveryCounts: {...plain.bodyDiscoveryCounts, direct: 999999, secret: "private"}});
-  assert.deepEqual(JSON.parse(JSON.stringify(safe)).bodyDiscoveryCounts, {direct:10000, wrapped:1, outside:1, hidden:1, hidden_content_shared:1, hidden_aria:1});
+  assert.deepEqual(JSON.parse(JSON.stringify(safe)).bodyDiscoveryCounts, {direct:10000, wrapped:1, outside:1, hidden:1, hidden_content_shared:1, hidden_aria:1, background_streamed:1});
 });

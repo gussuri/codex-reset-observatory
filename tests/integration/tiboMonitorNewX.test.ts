@@ -281,3 +281,52 @@ test("background tab retains structurally verified text when layout boxes are su
     ]);
   } finally { await browser.close(); }
 });
+
+test("background streamed timeline pairs its hidden React segment with the current pending boundary", async () => {
+  const browser = await chromium.launch({headless:true});
+  try {
+    const page = await browser.newPage();
+    const url = "https://x.com/thsottiaux/with_replies";
+    const valid = entry("thsottiaux", completion, '<div dir="auto" lang="en"><span>First line</span><br><span>Second line</span><span hidden>Do not collect</span></div>');
+    const localHidden = entry("thsottiaux", notice, '<div dir="auto" lang="en" hidden>Not displayed</div>');
+    const ambiguous = entry("thsottiaux", "2134413765903069225", '<div><div dir="auto" lang="en">A</div><div dir="auto" lang="en">B</div></div>');
+    const mismatched = entry("thsottiaux", "2134413765903069226", '<div dir="auto" lang="en">Wrong wrapper</div>').replace('/status/2134413765903069226', '/status/2134413765903069227');
+    const html = `<main><section><!--$~--><template id="B:0"></template><!--/$--></section></main><div hidden id="S:0">${valid}${localHidden}${ambiguous}${mismatched}</div><script>window.$RC=()=>{};$RC("B:0","S:0")</script>`;
+    await page.route(url, route => route.fulfill({contentType:"text/html", body:html}));
+    await page.goto(url);
+    await page.addScriptTag({content:monitorSource});
+    const result = await page.evaluate(() => {
+      const {TiboMonitorScan: scan} = window as typeof window & {TiboMonitorScan: {
+        getTimelineArticles(root: Document): Element[];
+        getTweetTextState(article: Element): {text:string};
+        readTimelinePost(article: Element): {bodyDiscovery:string};
+      }};
+      const read = [() => scan.getTimelineArticles(document).map(a=>[scan.readTimelinePost(a).bodyDiscovery,scan.getTweetTextState(a).text])][0];
+      Object.defineProperty(document,"visibilityState",{value:"hidden",configurable:true});
+      const background = read();
+      Object.defineProperty(document,"visibilityState",{value:"visible",configurable:true});
+      const foreground = read();
+      Object.defineProperty(document,"visibilityState",{value:"hidden",configurable:true});
+      const boundary = document.getElementById("B:0")!;
+      boundary.id = "B:1";
+      const wrongBoundary = read();
+      boundary.id = "B:0";
+      const segment = document.getElementById("S:0")!;
+      const duplicate = segment.firstElementChild!.cloneNode(true);
+      segment.appendChild(duplicate);
+      const duplicateStatus = read();
+      duplicate.parentNode!.removeChild(duplicate);
+      document.querySelector("main")!.appendChild(segment.firstElementChild!.cloneNode(true));
+      const liveTimeline = read();
+      return {background,foreground,wrongBoundary,duplicateStatus,liveTimeline};
+    });
+    assert.deepEqual(result.background[0], ["background_streamed","First line\nSecond line"]);
+    assert.equal(result.background[1][1], "");
+    assert.equal(result.background[2][1], "");
+    assert.equal(result.background[3][1], "");
+    assert.ok(result.foreground.every(row=>row[1]===""));
+    assert.ok(result.wrongBoundary.every(row=>row[1]===""));
+    assert.ok(result.duplicateStatus.every(row=>row[1]===""));
+    assert.equal(result.liveTimeline.filter(row=>row[1]==="First line\nSecond line").length,1);
+  } finally { await browser.close(); }
+});

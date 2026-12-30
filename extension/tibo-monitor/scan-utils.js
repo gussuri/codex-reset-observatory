@@ -205,6 +205,63 @@
     };
   }
 
+  function getPendingStreamedSegment(article, header) {
+    const doc = article.ownerDocument;
+    if (doc?.visibilityState !== "hidden" || !getTimelineSource(doc.location?.href)) return null;
+    // X streams the current timeline into a hidden React Suspense segment
+    // before its replacement script runs. A background tab can stay pending.
+    // Recognize only this exact, already delivered timeline, not generic hidden
+    // content, alternate views, quotes, or an independently hidden post.
+    const segment = article.closest('div[hidden][id^="S:"]');
+    const match = /^S:([0-9a-f]+)$/i.exec(segment?.id || "");
+    if (!match || segment.parentElement !== doc.body || segment.getAttribute("hidden") !== ""
+        || segment.getAttribute("aria-hidden") === "true" || !segment.contains(header)
+        || segment.style.display || segment.style.visibility || segment.style.contentVisibility) return null;
+    const boundaryId = `B:${match[1]}`;
+    const boundary = doc.getElementById(boundaryId);
+    const mains = doc.querySelectorAll("main");
+    if (mains.length !== 1 || !boundary?.matches("template") || !mains[0].contains(boundary)
+        || boundary.closest('[hidden], [aria-hidden="true"]') || mains[0].querySelector("article")
+        || boundary.previousSibling?.nodeType !== 8 || !/^\$[?~]$/.test(boundary.previousSibling.nodeValue || "")) return null;
+    if (doc.querySelectorAll(`[id="${segment.id}"]`).length !== 1
+        || doc.querySelectorAll(`[id="${boundaryId}"]`).length !== 1) return null;
+    // Validate the public React replacement marker without executing any script.
+    const replacement = `$RC("${boundaryId}","${segment.id}")`;
+    const hasReplacement = Array.from(doc.body.children).some(node => node.tagName === "SCRIPT"
+      && String(node.textContent || "").trim().replace(/;$/, "").endsWith(replacement));
+    if (!hasReplacement) return null;
+    const entrySelector = 'div[role="article"][data-navigation-stop][data-href]';
+    const entry = article.parentElement;
+    const identity = getNewPostFields(article);
+    if (!entry?.matches(entrySelector) || !identity.tweetUrl
+        || extractQuoteTweetUrl(entry.getAttribute("data-href"))?.url !== identity.tweetUrl
+        || entry.querySelectorAll(":scope > article").length !== 1) return null;
+    // A duplicate permalink can be a competing stale or prefetched representation.
+    const copies = Array.from(doc.querySelectorAll(entrySelector)).filter(node =>
+      extractQuoteTweetUrl(node.getAttribute("data-href"))?.url === identity.tweetUrl);
+    return copies.length === 1 ? segment : null;
+  }
+
+  function getStreamedBodyText(body) {
+    // innerText on an unrendered subtree degrades to textContent, swallowing
+    // explicit line breaks and including hidden descendants. Walk only this
+    // verified body and preserve line breaks while omitting hidden children.
+    const view = body.ownerDocument.defaultView;
+    function read(node) {
+      if (node.nodeType === 3) return node.nodeValue || "";
+      if (node.nodeType !== 1) return "";
+      if (node !== body) {
+        if (node.matches('script, style, template, noscript, [hidden], [aria-hidden="true"]')) return "";
+        const style = view.getComputedStyle(node);
+        if (style.display === "none" || style.visibility === "hidden" || style.visibility === "collapse"
+            || style.contentVisibility === "hidden") return "";
+        if (node.tagName === "BR") return "\n";
+      }
+      return Array.from(node.childNodes, read).join("");
+    }
+    return read(body);
+  }
+
   function discoverNewBody(article) {
     const header = getNewPostHeader(article);
     const sibling = header?.nextElementSibling;
@@ -220,10 +277,13 @@
     const owned = candidates.filter(isOwned);
     // Distinguish body-local hiding from hiding shared with its verified
     // header. Record only bounded reason codes, not DOM or style values.
-    // Do not change the collection decision based on these diagnostics.
-    const hiddenReason = (body) => {
+    // Only the separately verified streamed segment may bypass its own hiding.
+    const hiddenReason = (body, streamedSegment = null) => {
       const scoped = (reason, node) => node.contains(header) ? reason + "_shared" : reason;
-      const explicit = body.closest('[hidden], [aria-hidden="true"]');
+      let explicit = body.closest('[hidden], [aria-hidden="true"]');
+      if (explicit === streamedSegment && streamedSegment) {
+        explicit = streamedSegment.parentElement?.closest('[hidden], [aria-hidden="true"]');
+      }
       if (explicit) return scoped(explicit.hasAttribute("hidden") ? "hidden_attribute" : "hidden_aria", explicit);
       const view = body.ownerDocument?.defaultView;
       if (!view) return "hidden_view";
@@ -233,7 +293,7 @@
       // actual shared ancestor, rather than every child of that ancestor.
       for (const element of ancestors.reverse()) {
         const style = view.getComputedStyle(element);
-        if (style.display === "none") return scoped("hidden_display", element);
+        if (style.display === "none" && element !== streamedSegment) return scoped("hidden_display", element);
         if (style.visibility === "hidden" || style.visibility === "collapse") return scoped("hidden_visibility", element);
         if (style.contentVisibility === "hidden") return scoped("hidden_content", element);
       }
@@ -244,8 +304,14 @@
     const visible = eligible.filter((body) => body.getClientRects().length > 0);
     // A background X tab can keep the verified author body in the DOM while
     // Chrome skips its layout boxes. Do not require rectangles in this case;
-    // still reject explicitly hidden content and ambiguous candidate bodies.
+    // reject explicitly hidden content except the verified pending stream below.
     const background = article.ownerDocument?.visibilityState === "hidden";
+    if (background && owned.length === 1 && ownership[0].reason === "hidden_attribute_shared") {
+      const segment = getPendingStreamedSegment(article, header);
+      if (segment && !hiddenReason(owned[0], segment)) {
+        return { body: owned[0], status: "background_streamed" };
+      }
+    }
     if (background && eligible.length === 1 && visible.length === 0) {
       return { body: eligible[0], status: "background" };
     }
@@ -258,10 +324,6 @@
     }
     const elsewhere = Array.from(article.querySelectorAll(selector)).some(isOwned);
     return { body: null, status: elsewhere ? "outside" : "no_candidate" };
-  }
-
-  function getNewBodyElement(article) {
-    return discoverNewBody(article).body;
   }
 
   function resolveSnowflakeTimestamp(id, now) {
@@ -545,11 +607,12 @@
 
   function getTweetTextState(article) {
     if (isNewArticle(article)) {
-      const body = getNewBodyElement(article);
+      const discovery = discoverNewBody(article);
+      const body = discovery.body;
       const control = Array.from(body?.querySelectorAll('button, [role="button"]') || []).find((el) =>
         READ_MORE_LABEL_PATTERN.test(String(el.innerText || el.getAttribute("aria-label") || "").trim()));
       return {
-        text: String(body?.innerText || ""),
+        text: discovery.status === "background_streamed" ? getStreamedBodyText(body) : String(body?.innerText || ""),
         needsExpansion: Boolean(control),
         expandControl: control || null,
       };

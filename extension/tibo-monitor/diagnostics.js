@@ -143,7 +143,7 @@
   }
 
   const BODY_DISCOVERY_STATES = [
-    "direct", "wrapped", "no_sibling", "no_candidate", "outside", "hidden", "rectless", "background", "ambiguous", "legacy", "legacy_missing",
+    "direct", "wrapped", "no_sibling", "no_candidate", "outside", "hidden", "rectless", "background", "background_streamed", "ambiguous", "legacy", "legacy_missing",
   "hidden_attribute", "hidden_aria", "hidden_display", "hidden_visibility", "hidden_content", "hidden_view",
   "hidden_attribute_shared", "hidden_aria_shared", "hidden_display_shared", "hidden_visibility_shared", "hidden_content_shared",
   ];
