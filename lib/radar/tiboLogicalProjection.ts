@@ -16,6 +16,8 @@ type TiboReadSideSignalSource = "active" | "recent" | "formal" | "direct";
 type TiboReadSideSignalCandidate = {
   signal: TiboReadSideSignal;
   source: TiboReadSideSignalSource;
+  richness?: number;
+  stableKey?: string;
 };
 
 type TiboRawTweetVersionConflict = {
@@ -199,7 +201,7 @@ function sourcePriority(source: TiboReadSideSignalSource) {
 }
 
 function candidateRichness(candidate: TiboReadSideSignalCandidate) {
-  return Object.values(candidate.signal as Record<string, unknown>)
+  return candidate.richness ??= Object.values(candidate.signal as Record<string, unknown>)
     .filter(hasMeaningfulValue).length;
 }
 
@@ -213,8 +215,9 @@ function compareCandidatePreference(
   const sourceDifference = sourcePriority(right.source) - sourcePriority(left.source);
   if (sourceDifference !== 0) return sourceDifference;
 
-  const leftKey = stableSerialize(left.signal);
-  const rightKey = stableSerialize(right.signal);
+  if (left.signal === right.signal) return 0;
+  const leftKey = left.stableKey ??= stableSerialize(left.signal);
+  const rightKey = right.stableKey ??= stableSerialize(right.signal);
   return leftKey < rightKey ? -1 : leftKey > rightKey ? 1 : 0;
 }
 

@@ -805,3 +805,17 @@ test("a manual conflict suppresses new boosts without erasing the formal reset b
   assert.equal(getRecent7DayResetCount(withConflict, NOW), getRecent7DayResetCount(baseline, NOW));
   assert.equal(getMomentumBoost("24h", withConflict, NOW), getMomentumBoost("24h", baseline, NOW));
 });
+
+test("duplicate same-source candidates do not repeatedly serialize whole rows for every field", () => {
+  let reads = 0;
+  const make = () => Object.defineProperty(signal(A), "projection_test_payload", {
+    enumerable: true,
+    get: () => { reads++; return { payload: ["same", "nested", "value"] }; },
+  });
+  const left = make();
+  const right = make();
+  const result = buildTiboReadSideProjection([left, right]);
+  assert.equal(result.conflicts.length, 0);
+  assert.equal(result.effectiveSignals.length, 1);
+  assert.ok(reads <= 10, "whole-row preference should be prepared once per candidate; reads=" + reads);
+});

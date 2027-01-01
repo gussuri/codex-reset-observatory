@@ -290,24 +290,16 @@ export function buildRandomContinuousHazard(
 }
 
 function getKernelPosterior(hazard: RandomContinuousHazard, ageHours: number) {
-  const weightedEventCount = hazard.exposureCells.reduce(
-    (sum, cell) => sum + cell.eventCount * kernelWeight(
-      cell.centerHours,
-      ageHours,
-      hazard.bandwidthHours,
-      hazard.truncationHours,
-    ),
-    0,
-  );
-  const weightedExposureHours = hazard.exposureCells.reduce(
-    (sum, cell) => sum + cell.exposureHours * kernelWeight(
-      cell.centerHours,
-      ageHours,
-      hazard.bandwidthHours,
-      hazard.truncationHours,
-    ),
-    0,
-  );
+  let weightedEventCount = 0;
+  let weightedExposureHours = 0;
+  // Both sums use the same kernel weight and preserve the original cell order.
+  for (const cell of hazard.exposureCells) {
+    const weight = kernelWeight(
+      cell.centerHours, ageHours, hazard.bandwidthHours, hazard.truncationHours,
+    );
+    weightedEventCount += cell.eventCount * weight;
+    weightedExposureHours += cell.exposureHours * weight;
+  }
   const priorEventEquivalent = hazard.globalLambdaPerHour * hazard.localPriorWindowHours;
   const posteriorLambdaPerHour = (
     weightedEventCount + priorEventEquivalent

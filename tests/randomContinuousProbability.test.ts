@@ -271,3 +271,18 @@ test("continuous shadow preserves the existing official notice override", () => 
   assert.ok(result.predictions.probability24h <= result.predictions.probability48h);
   assert.ok(result.predictions.probability48h <= result.predictions.probability72h);
 });
+
+test("kernel posterior calculates each exposure-cell weight only once", () => {
+  const hazard = buildRandomContinuousHazard(boundariesFromIntervals([48, 72]), new Date("2026-01-08T00:00:00.000Z"));
+  const expected = getRandomContinuousHazardAtAge(hazard, 50);
+  let reads = 0;
+  const tracked = {
+    ...hazard,
+    exposureCells: hazard.exposureCells.map(cell => ({
+      ...cell,
+      get centerHours() { reads++; return cell.centerHours; },
+    })),
+  };
+  assert.equal(getRandomContinuousHazardAtAge(tracked, 50), expected);
+  assert.equal(reads, hazard.exposureCells.length);
+});

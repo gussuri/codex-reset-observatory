@@ -249,17 +249,19 @@ export function calculateCircadianNormalization(
   };
 }
 
+const pacificHourFormatter = new Intl.DateTimeFormat("en-US", {
+  timeZone: "America/Los_Angeles",
+  hourCycle: "h23",
+  hour: "2-digit",
+  minute: "2-digit",
+  second: "2-digit",
+});
+
 export function getPacificHourFeatures(at: Date) {
   if (!Number.isFinite(at.getTime())) {
     return { hourSin: 0, hourCos: 1, localHour: 0 };
   }
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: "America/Los_Angeles",
-    hourCycle: "h23",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(at);
+  const parts = pacificHourFormatter.formatToParts(at);
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
   const hours = Number(values.hour ?? 0);
   const minutes = Number(values.minute ?? 0);

@@ -214,3 +214,21 @@ test("C v2 has an independent model identity and freeze policy", () => {
     "A single reset, miss, or new observation must not trigger retuning.",
   );
 });
+
+test("Pacific hour features reuse the formatter across winter and summer calls", () => {
+  const original = Intl.DateTimeFormat;
+  let constructions = 0;
+  Intl.DateTimeFormat = new Proxy(original, {
+    construct(target, args) {
+      constructions++;
+      return Reflect.construct(target, args);
+    },
+  });
+  try {
+    assert.equal(getPacificHourFeatures(new Date("2026-01-15T20:12:36.000Z")).localHour, 12 + 12 / 60 + 36 / 3600);
+    assert.equal(getPacificHourFeatures(new Date("2026-07-15T19:12:36.000Z")).localHour, 12 + 12 / 60 + 36 / 3600);
+    assert.ok(constructions <= 1);
+  } finally {
+    Intl.DateTimeFormat = original;
+  }
+});
